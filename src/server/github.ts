@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { asc, desc, eq } from 'drizzle-orm';
-import type { AppDatabase } from '../db/index.ts';
+import { sanitizeDbError, type AppDatabase } from '../db/index.ts';
 import * as schema from '../db/schema.ts';
 
 export const GITHUB_ACCOUNT_USERNAME = 'shivrajawat28';
@@ -102,24 +102,35 @@ interface RawGitHubRepoPayload {
 function isValidShivGitHubUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'github.com') {
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.hostname.toLowerCase() !== 'github.com'
+    ) {
       return false;
     }
-    return parsed.pathname.toLowerCase().startsWith(`/${GITHUB_ACCOUNT_USERNAME.toLowerCase()}/`);
+    return parsed.pathname
+      .toLowerCase()
+      .startsWith(`/${GITHUB_ACCOUNT_USERNAME.toLowerCase()}/`);
   } catch {
     return false;
   }
 }
 
-function normalizeGitHubRepoPayload(raw: RawGitHubRepoPayload): VerifiedGitHubRepo | null {
+function normalizeGitHubRepoPayload(
+  raw: RawGitHubRepoPayload
+): VerifiedGitHubRepo | null {
   if (!raw || typeof raw !== 'object') return null;
-  if (typeof raw.id !== 'number' || !Number.isInteger(raw.id) || raw.id <= 0) return null;
+  if (typeof raw.id !== 'number' || !Number.isInteger(raw.id) || raw.id <= 0)
+    return null;
   if (typeof raw.name !== 'string' || !raw.name.trim()) return null;
-  if (typeof raw.html_url !== 'string' || !isValidShivGitHubUrl(raw.html_url)) return null;
+  if (typeof raw.html_url !== 'string' || !isValidShivGitHubUrl(raw.html_url))
+    return null;
   if (raw.private === true) return null;
 
   if (raw.owner && typeof raw.owner.login === 'string') {
-    if (raw.owner.login.toLowerCase() !== GITHUB_ACCOUNT_USERNAME.toLowerCase()) {
+    if (
+      raw.owner.login.toLowerCase() !== GITHUB_ACCOUNT_USERNAME.toLowerCase()
+    ) {
       return null;
     }
   }
@@ -142,12 +153,25 @@ function normalizeGitHubRepoPayload(raw: RawGitHubRepoPayload): VerifiedGitHubRe
     name,
     fullName,
     htmlUrl: raw.html_url.trim(),
-    description: typeof raw.description === 'string' ? raw.description.trim() || null : null,
-    language: typeof raw.language === 'string' ? raw.language.trim() || null : null,
-    starsCount: typeof raw.stargazers_count === 'number' ? Math.max(0, Math.floor(raw.stargazers_count)) : 0,
-    forksCount: typeof raw.forks_count === 'number' ? Math.max(0, Math.floor(raw.forks_count)) : 0,
+    description:
+      typeof raw.description === 'string'
+        ? raw.description.trim() || null
+        : null,
+    language:
+      typeof raw.language === 'string' ? raw.language.trim() || null : null,
+    starsCount:
+      typeof raw.stargazers_count === 'number'
+        ? Math.max(0, Math.floor(raw.stargazers_count))
+        : 0,
+    forksCount:
+      typeof raw.forks_count === 'number'
+        ? Math.max(0, Math.floor(raw.forks_count))
+        : 0,
     isArchived: Boolean(raw.archived),
-    visibility: typeof raw.visibility === 'string' && raw.visibility.trim() ? raw.visibility.trim() : 'public',
+    visibility:
+      typeof raw.visibility === 'string' && raw.visibility.trim()
+        ? raw.visibility.trim()
+        : 'public',
     updatedAt,
   };
 }
@@ -177,7 +201,9 @@ export async function fetchAllPublicGitHubRepos(
 
   try {
     for (let page = 1; page <= MAX_PAGES; page++) {
-      const url = `${GITHUB_API_BASE}/users/${encodeURIComponent(GITHUB_ACCOUNT_USERNAME)}/repos?per_page=${PER_PAGE}&page=${page}&sort=updated&type=public`;
+      const url = `${GITHUB_API_BASE}/users/${encodeURIComponent(
+        GITHUB_ACCOUNT_USERNAME
+      )}/repos?per_page=${PER_PAGE}&page=${page}&sort=updated&type=public`;
       const res = await fetchImpl(url, {
         headers,
         signal: AbortSignal.timeout(10000),
@@ -207,7 +233,8 @@ export async function fetchAllPublicGitHubRepos(
         const isPrimaryRateLimit =
           res.status === 429 ||
           (res.status === 403 &&
-            (remaining === '0' || lowerMsg.includes('api rate limit exceeded')));
+            (remaining === '0' ||
+              lowerMsg.includes('api rate limit exceeded')));
         const isSecondaryRateLimit =
           res.status === 403 &&
           (Boolean(retryAfter) ||
@@ -231,7 +258,9 @@ export async function fetchAllPublicGitHubRepos(
             'GitHub API rejected the configured server GITHUB_TOKEN (expired or invalid).';
         } else if (isPrimaryRateLimit) {
           errorMessage = resetAt
-            ? `GitHub API rate limit reached — try refreshing later (resets at ${new Date(resetAt).toLocaleTimeString()}).`
+            ? `GitHub API rate limit reached — try refreshing later (resets at ${new Date(
+                resetAt
+              ).toLocaleTimeString()}).`
             : 'GitHub API rate limit reached — try refreshing later.';
         } else if (isSecondaryRateLimit) {
           errorMessage =
@@ -279,7 +308,9 @@ export async function fetchAllPublicGitHubRepos(
       pagesFetched += 1;
 
       for (const rawItem of rawPage) {
-        const normalized = normalizeGitHubRepoPayload(rawItem as RawGitHubRepoPayload);
+        const normalized = normalizeGitHubRepoPayload(
+          rawItem as RawGitHubRepoPayload
+        );
         if (normalized && !seenIds.has(normalized.githubRepoId)) {
           seenIds.add(normalized.githubRepoId);
           collected.push(normalized);
@@ -333,158 +364,169 @@ export async function fetchAllPublicGitHubRepos(
   }
 }
 
-export function syncFetchedReposIntoDatabase(
+export async function syncFetchedReposIntoDatabase(
   db: AppDatabase,
   fetchedRepos: VerifiedGitHubRepo[]
-): void {
+): Promise<void> {
   const now = Date.now();
   const byId = new Map(fetchedRepos.map((r) => [r.githubRepoId, r]));
 
-  db.transaction((tx) => {
-    const existingRows = tx.select().from(schema.githubRepositorySelections).all();
-    const existingIds = new Set<number>();
+  try {
+    await db.transaction(async (tx) => {
+      const existingRows = await tx
+        .select()
+        .from(schema.githubRepositorySelections);
+      const existingIds = new Set<number>();
 
-    for (const row of existingRows) {
-      existingIds.add(row.githubRepoId);
-      const fresh = byId.get(row.githubRepoId);
-      if (fresh) {
-        // Non-destructively refresh metadata while preserving admin curation
-        tx.update(schema.githubRepositorySelections)
-          .set({
+      for (const row of existingRows) {
+        existingIds.add(row.githubRepoId);
+        const fresh = byId.get(row.githubRepoId);
+        if (fresh) {
+          await tx
+            .update(schema.githubRepositorySelections)
+            .set({
+              repositoryName: fresh.name,
+              fullName: fresh.fullName,
+              repositoryUrl: fresh.htmlUrl,
+              defaultDescription: fresh.description,
+              language: fresh.language,
+              starsCount: fresh.starsCount,
+              forksCount: fresh.forksCount,
+              isArchived: fresh.isArchived ? 1 : 0,
+              visibility: fresh.visibility,
+              githubUpdatedAt: fresh.updatedAt,
+              isAvailable: 1,
+              updatedAt: now,
+            })
+            .where(eq(schema.githubRepositorySelections.id, row.id));
+        } else if (row.isAvailable !== 0) {
+          await tx
+            .update(schema.githubRepositorySelections)
+            .set({ isAvailable: 0, updatedAt: now })
+            .where(eq(schema.githubRepositorySelections.id, row.id));
+        }
+      }
+
+      for (const fresh of fetchedRepos) {
+        if (existingIds.has(fresh.githubRepoId)) continue;
+        await tx
+          .insert(schema.githubRepositorySelections)
+          .values({
+            id: crypto.randomUUID(),
+            githubRepoId: fresh.githubRepoId,
             repositoryName: fresh.name,
             fullName: fresh.fullName,
             repositoryUrl: fresh.htmlUrl,
             defaultDescription: fresh.description,
+            descriptionOverride: null,
             language: fresh.language,
             starsCount: fresh.starsCount,
             forksCount: fresh.forksCount,
             isArchived: fresh.isArchived ? 1 : 0,
             visibility: fresh.visibility,
             githubUpdatedAt: fresh.updatedAt,
+            isSelected: 0,
+            isVisible: 1,
+            isFeatured: 0,
             isAvailable: 1,
+            displayOrder: 0,
+            createdAt: now,
             updatedAt: now,
           })
-          .where(eq(schema.githubRepositorySelections.id, row.id))
-          .run();
-      } else {
-        // Repo deleted or privatized on GitHub: keep record but exclude from public showcase
-        if (row.isAvailable !== 0) {
-          tx.update(schema.githubRepositorySelections)
-            .set({ isAvailable: 0, updatedAt: now })
-            .where(eq(schema.githubRepositorySelections.id, row.id))
-            .run();
-        }
+          .onConflictDoNothing();
       }
-    }
-
-    // Store newly fetched public repos as unselected by default so Save Changes
-    // can verify already-fetched selections without extra GitHub API calls.
-    for (const fresh of fetchedRepos) {
-      if (existingIds.has(fresh.githubRepoId)) continue;
-      tx.insert(schema.githubRepositorySelections)
-        .values({
-          id: crypto.randomUUID(),
-          githubRepoId: fresh.githubRepoId,
-          repositoryName: fresh.name,
-          fullName: fresh.fullName,
-          repositoryUrl: fresh.htmlUrl,
-          defaultDescription: fresh.description,
-          descriptionOverride: null,
-          language: fresh.language,
-          starsCount: fresh.starsCount,
-          forksCount: fresh.forksCount,
-          isArchived: fresh.isArchived ? 1 : 0,
-          visibility: fresh.visibility,
-          githubUpdatedAt: fresh.updatedAt,
-          isSelected: 0,
-          isVisible: 1,
-          isFeatured: 0,
-          isAvailable: 1,
-          displayOrder: 0,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .run();
-    }
-  });
+    });
+  } catch (error) {
+    throw sanitizeDbError(error, 'syncFetchedReposIntoDatabase');
+  }
 }
 
-function buildMergedAdminGitHubRepos(
+async function buildMergedAdminGitHubRepos(
   db: AppDatabase,
   status: GitHubFetchStatus,
   fetchedRepos: VerifiedGitHubRepo[]
-): MergedAdminGitHubRepo[] {
-  const savedRows = db
-    .select()
-    .from(schema.githubRepositorySelections)
-    .orderBy(asc(schema.githubRepositorySelections.displayOrder))
-    .all();
+): Promise<MergedAdminGitHubRepo[]> {
+  try {
+    const savedRows = await db
+      .select()
+      .from(schema.githubRepositorySelections)
+      .orderBy(asc(schema.githubRepositorySelections.displayOrder));
 
-  const savedByRepoId = new Map(savedRows.map((row) => [row.githubRepoId, row]));
-  const merged: MergedAdminGitHubRepo[] = [];
-  const includedIds = new Set<number>();
+    const savedByRepoId = new Map(
+      savedRows.map((row) => [row.githubRepoId, row])
+    );
+    const merged: MergedAdminGitHubRepo[] = [];
+    const includedIds = new Set<number>();
 
-  if (status.ok) {
-    for (const gh of fetchedRepos) {
-      includedIds.add(gh.githubRepoId);
-      const saved = savedByRepoId.get(gh.githubRepoId);
+    if (status.ok) {
+      for (const gh of fetchedRepos) {
+        includedIds.add(gh.githubRepoId);
+        const saved = savedByRepoId.get(gh.githubRepoId);
+        merged.push({
+          githubRepoId: gh.githubRepoId,
+          repositoryName: gh.name,
+          fullName: gh.fullName,
+          repositoryUrl: gh.htmlUrl,
+          description: gh.description,
+          descriptionOverride: saved?.descriptionOverride ?? null,
+          language: gh.language,
+          starsCount: gh.starsCount,
+          forksCount: gh.forksCount,
+          isArchived: gh.isArchived,
+          visibility: gh.visibility,
+          githubUpdatedAt: gh.updatedAt,
+          isSelected: saved ? saved.isSelected === 1 : false,
+          isVisible: saved ? saved.isVisible === 1 : true,
+          isFeatured: saved ? saved.isFeatured === 1 : false,
+          isAvailable: true,
+          displayOrder:
+            saved && saved.isSelected === 1
+              ? saved.displayOrder
+              : Number.MAX_SAFE_INTEGER,
+        });
+      }
+    }
+
+    for (const saved of savedRows) {
+      if (includedIds.has(saved.githubRepoId)) continue;
       merged.push({
-        githubRepoId: gh.githubRepoId,
-        repositoryName: gh.name,
-        fullName: gh.fullName,
-        repositoryUrl: gh.htmlUrl,
-        description: gh.description,
-        descriptionOverride: saved?.descriptionOverride ?? null,
-        language: gh.language,
-        starsCount: gh.starsCount,
-        forksCount: gh.forksCount,
-        isArchived: gh.isArchived,
-        visibility: gh.visibility,
-        githubUpdatedAt: gh.updatedAt,
-        isSelected: saved ? saved.isSelected === 1 : false,
-        isVisible: saved ? saved.isVisible === 1 : true,
-        isFeatured: saved ? saved.isFeatured === 1 : false,
-        isAvailable: true,
-        displayOrder: saved && saved.isSelected === 1 ? saved.displayOrder : Number.MAX_SAFE_INTEGER,
+        githubRepoId: saved.githubRepoId,
+        repositoryName: saved.repositoryName,
+        fullName: saved.fullName,
+        repositoryUrl: saved.repositoryUrl,
+        description: saved.defaultDescription,
+        descriptionOverride: saved.descriptionOverride,
+        language: saved.language,
+        starsCount: saved.starsCount,
+        forksCount: saved.forksCount,
+        isArchived: saved.isArchived === 1,
+        visibility: saved.visibility,
+        githubUpdatedAt: saved.githubUpdatedAt,
+        isSelected: saved.isSelected === 1,
+        isVisible: saved.isVisible === 1,
+        isFeatured: saved.isFeatured === 1,
+        isAvailable: saved.isAvailable === 1,
+        displayOrder:
+          saved.isSelected === 1
+            ? saved.displayOrder
+            : Number.MAX_SAFE_INTEGER,
       });
     }
-  }
 
-  // Include saved rows not in current GitHub response (either GitHub failed or repo became unavailable)
-  for (const saved of savedRows) {
-    if (includedIds.has(saved.githubRepoId)) continue;
-    merged.push({
-      githubRepoId: saved.githubRepoId,
-      repositoryName: saved.repositoryName,
-      fullName: saved.fullName,
-      repositoryUrl: saved.repositoryUrl,
-      description: saved.defaultDescription,
-      descriptionOverride: saved.descriptionOverride,
-      language: saved.language,
-      starsCount: saved.starsCount,
-      forksCount: saved.forksCount,
-      isArchived: saved.isArchived === 1,
-      visibility: saved.visibility,
-      githubUpdatedAt: saved.githubUpdatedAt,
-      isSelected: saved.isSelected === 1,
-      isVisible: saved.isVisible === 1,
-      isFeatured: saved.isFeatured === 1,
-      isAvailable: saved.isAvailable === 1,
-      displayOrder: saved.isSelected === 1 ? saved.displayOrder : Number.MAX_SAFE_INTEGER,
+    merged.sort((a, b) => {
+      if (a.isSelected !== b.isSelected) {
+        return a.isSelected ? -1 : 1;
+      }
+      if (a.isSelected && b.isSelected && a.displayOrder !== b.displayOrder) {
+        return a.displayOrder - b.displayOrder;
+      }
+      return b.githubUpdatedAt.localeCompare(a.githubUpdatedAt);
     });
+
+    return merged;
+  } catch (error) {
+    throw sanitizeDbError(error, 'buildMergedAdminGitHubRepos');
   }
-
-  merged.sort((a, b) => {
-    if (a.isSelected !== b.isSelected) {
-      return a.isSelected ? -1 : 1;
-    }
-    if (a.isSelected && b.isSelected && a.displayOrder !== b.displayOrder) {
-      return a.displayOrder - b.displayOrder;
-    }
-    return b.githubUpdatedAt.localeCompare(a.githubUpdatedAt);
-  });
-
-  return merged;
 }
 
 export async function getAdminGitHubRepositories(
@@ -494,15 +536,16 @@ export async function getAdminGitHubRepositories(
   status: GitHubFetchStatus;
   repos: MergedAdminGitHubRepo[];
 }> {
-  const { status, repos: fetchedRepos } = await fetchAllPublicGitHubRepos(fetchImpl);
+  const { status, repos: fetchedRepos } =
+    await fetchAllPublicGitHubRepos(fetchImpl);
 
   if (status.ok) {
-    syncFetchedReposIntoDatabase(db, fetchedRepos);
+    await syncFetchedReposIntoDatabase(db, fetchedRepos);
   }
 
   return {
     status,
-    repos: buildMergedAdminGitHubRepos(db, status, fetchedRepos),
+    repos: await buildMergedAdminGitHubRepos(db, status, fetchedRepos),
   };
 }
 
@@ -512,7 +555,9 @@ export async function saveGitHubSelections(
   fetchImpl: typeof fetch = globalThis.fetch
 ): Promise<{ status: GitHubFetchStatus; repos: MergedAdminGitHubRepo[] }> {
   if (!Array.isArray(selections)) {
-    throw new GitHubValidationError('Invalid repository selection: selections must be an array.');
+    throw new GitHubValidationError(
+      'Invalid repository selection: selections must be an array.'
+    );
   }
 
   const seenIds = new Set<number>();
@@ -528,17 +573,25 @@ export async function saveGitHubSelections(
       );
     }
     if (typeof item.isSelected !== 'boolean') {
-      throw new GitHubValidationError('Invalid repository selection: isSelected must be a boolean.');
+      throw new GitHubValidationError(
+        'Invalid repository selection: isSelected must be a boolean.'
+      );
     }
     if (item.isVisible !== undefined && typeof item.isVisible !== 'boolean') {
-      throw new GitHubValidationError('Invalid repository selection: isVisible must be a boolean.');
+      throw new GitHubValidationError(
+        'Invalid repository selection: isVisible must be a boolean.'
+      );
     }
     if (item.isFeatured !== undefined && typeof item.isFeatured !== 'boolean') {
-      throw new GitHubValidationError('Invalid repository selection: isFeatured must be a boolean.');
+      throw new GitHubValidationError(
+        'Invalid repository selection: isFeatured must be a boolean.'
+      );
     }
     if (
       item.displayOrder !== undefined &&
-      (typeof item.displayOrder !== 'number' || !Number.isFinite(item.displayOrder) || item.displayOrder < 0)
+      (typeof item.displayOrder !== 'number' ||
+        !Number.isFinite(item.displayOrder) ||
+        item.displayOrder < 0)
     ) {
       throw new GitHubValidationError(
         'Invalid repository selection: displayOrder must be a non-negative number.'
@@ -554,15 +607,20 @@ export async function saveGitHubSelections(
       );
     }
     if (seenIds.has(item.githubRepoId)) {
-      throw new GitHubValidationError(`Duplicate githubRepoId ${item.githubRepoId} in request.`);
+      throw new GitHubValidationError(
+        `Duplicate githubRepoId ${item.githubRepoId} in request.`
+      );
     }
     seenIds.add(item.githubRepoId);
   }
 
-  const existingRows = db.select().from(schema.githubRepositorySelections).all();
-  const existingByRepoId = new Map(existingRows.map((r) => [r.githubRepoId, r]));
+  const existingRows = await db
+    .select()
+    .from(schema.githubRepositorySelections);
+  const existingByRepoId = new Map(
+    existingRows.map((r) => [r.githubRepoId, r])
+  );
 
-  // Only query GitHub API if any submitted repository ID has not yet been fetched & verified locally
   const hasUnverifiedRepoIds = selections.some((item) => {
     const existing = existingByRepoId.get(item.githubRepoId);
     return !existing || !isValidShivGitHubUrl(existing.repositoryUrl);
@@ -587,7 +645,9 @@ export async function saveGitHubSelections(
     fetchedRepos = fetchResult.repos;
   }
 
-  const verifiedByRepoId = new Map(fetchedRepos.map((r) => [r.githubRepoId, r]));
+  const verifiedByRepoId = new Map(
+    fetchedRepos.map((r) => [r.githubRepoId, r])
+  );
 
   const resolvedPayloads: Array<{
     githubRepoId: number;
@@ -640,14 +700,14 @@ export async function saveGitHubSelections(
       isVisible: item.isVisible !== false,
       isFeatured: Boolean(item.isFeatured),
       displayOrder:
-        typeof item.displayOrder === 'number' && Number.isFinite(item.displayOrder)
+        typeof item.displayOrder === 'number' &&
+        Number.isFinite(item.displayOrder)
           ? Math.max(0, Math.floor(item.displayOrder))
           : idx,
       descriptionOverride: sanitizedOverride,
     });
   }
 
-  // Normalize displayOrder cleanly among selected repos
   const selectedSorted = resolvedPayloads
     .filter((p) => p.isSelected)
     .sort((a, b) => a.displayOrder - b.displayOrder);
@@ -658,35 +718,35 @@ export async function saveGitHubSelections(
   const now = Date.now();
   const submittedIds = new Set(resolvedPayloads.map((p) => p.githubRepoId));
 
-  db.transaction((tx) => {
-    for (const payload of resolvedPayloads) {
-      const existing = existingByRepoId.get(payload.githubRepoId);
-      if (existing) {
-        tx.update(schema.githubRepositorySelections)
-          .set({
-            repositoryName: payload.verified.name,
-            fullName: payload.verified.fullName,
-            repositoryUrl: payload.verified.htmlUrl,
-            defaultDescription: payload.verified.description,
-            descriptionOverride: payload.descriptionOverride,
-            language: payload.verified.language,
-            starsCount: payload.verified.starsCount,
-            forksCount: payload.verified.forksCount,
-            isArchived: payload.verified.isArchived ? 1 : 0,
-            visibility: payload.verified.visibility,
-            githubUpdatedAt: payload.verified.updatedAt,
-            isSelected: payload.isSelected ? 1 : 0,
-            isVisible: payload.isVisible ? 1 : 0,
-            isFeatured: payload.isSelected && payload.isFeatured ? 1 : 0,
-            isAvailable: existing.isAvailable,
-            displayOrder: payload.isSelected ? payload.displayOrder : 0,
-            updatedAt: now,
-          })
-          .where(eq(schema.githubRepositorySelections.id, existing.id))
-          .run();
-      } else {
-        tx.insert(schema.githubRepositorySelections)
-          .values({
+  try {
+    await db.transaction(async (tx) => {
+      for (const payload of resolvedPayloads) {
+        const existing = existingByRepoId.get(payload.githubRepoId);
+        if (existing) {
+          await tx
+            .update(schema.githubRepositorySelections)
+            .set({
+              repositoryName: payload.verified.name,
+              fullName: payload.verified.fullName,
+              repositoryUrl: payload.verified.htmlUrl,
+              defaultDescription: payload.verified.description,
+              descriptionOverride: payload.descriptionOverride,
+              language: payload.verified.language,
+              starsCount: payload.verified.starsCount,
+              forksCount: payload.verified.forksCount,
+              isArchived: payload.verified.isArchived ? 1 : 0,
+              visibility: payload.verified.visibility,
+              githubUpdatedAt: payload.verified.updatedAt,
+              isSelected: payload.isSelected ? 1 : 0,
+              isVisible: payload.isVisible ? 1 : 0,
+              isFeatured: payload.isSelected && payload.isFeatured ? 1 : 0,
+              isAvailable: existing.isAvailable,
+              displayOrder: payload.isSelected ? payload.displayOrder : 0,
+              updatedAt: now,
+            })
+            .where(eq(schema.githubRepositorySelections.id, existing.id));
+        } else {
+          await tx.insert(schema.githubRepositorySelections).values({
             id: crypto.randomUUID(),
             githubRepoId: payload.githubRepoId,
             repositoryName: payload.verified.name,
@@ -707,42 +767,50 @@ export async function saveGitHubSelections(
             displayOrder: payload.isSelected ? payload.displayOrder : 0,
             createdAt: now,
             updatedAt: now,
-          })
-          .run();
+          });
+        }
       }
-    }
 
-    // Deselect any previously selected rows omitted from the full selection submission
-    for (const existing of existingRows) {
-      if (!submittedIds.has(existing.githubRepoId) && existing.isSelected === 1) {
-        tx.update(schema.githubRepositorySelections)
-          .set({ isSelected: 0, isFeatured: 0, updatedAt: now })
-          .where(eq(schema.githubRepositorySelections.id, existing.id))
-          .run();
+      for (const existing of existingRows) {
+        if (
+          !submittedIds.has(existing.githubRepoId) &&
+          existing.isSelected === 1
+        ) {
+          await tx
+            .update(schema.githubRepositorySelections)
+            .set({ isSelected: 0, isFeatured: 0, updatedAt: now })
+            .where(eq(schema.githubRepositorySelections.id, existing.id));
+        }
       }
-    }
-  });
+    });
+  } catch (error) {
+    throw sanitizeDbError(error, 'saveGitHubSelections');
+  }
 
   if (hasUnverifiedRepoIds && status.ok) {
-    syncFetchedReposIntoDatabase(db, fetchedRepos);
+    await syncFetchedReposIntoDatabase(db, fetchedRepos);
   }
 
   return {
     status,
-    repos: buildMergedAdminGitHubRepos(db, status, fetchedRepos),
+    repos: await buildMergedAdminGitHubRepos(db, status, fetchedRepos),
   };
 }
 
-export function updateGitHubRepositoryOrder(
+export async function updateGitHubRepositoryOrder(
   db: AppDatabase,
   items: GitHubOrderItemInput[]
-): void {
+): Promise<void> {
   if (!Array.isArray(items) || items.length === 0) {
     throw new GitHubValidationError('items array is required.');
   }
 
-  const existingRows = db.select().from(schema.githubRepositorySelections).all();
-  const existingByRepoId = new Map(existingRows.map((r) => [r.githubRepoId, r]));
+  const existingRows = await db
+    .select()
+    .from(schema.githubRepositorySelections);
+  const existingByRepoId = new Map(
+    existingRows.map((r) => [r.githubRepoId, r])
+  );
 
   for (const item of items) {
     if (
@@ -763,53 +831,64 @@ export function updateGitHubRepositoryOrder(
   const now = Date.now();
   const normalized = [...items].sort((a, b) => a.displayOrder - b.displayOrder);
 
-  db.transaction((tx) => {
-    normalized.forEach((item, idx) => {
-      const existing = existingByRepoId.get(item.githubRepoId)!;
-      tx.update(schema.githubRepositorySelections)
-        .set({
-          displayOrder: idx,
-          isFeatured:
-            typeof item.isFeatured === 'boolean'
-              ? item.isFeatured
-                ? 1
-                : 0
-              : existing.isFeatured,
-          isVisible:
-            typeof item.isVisible === 'boolean'
-              ? item.isVisible
-                ? 1
-                : 0
-              : existing.isVisible,
-          updatedAt: now,
-        })
-        .where(eq(schema.githubRepositorySelections.id, existing.id))
-        .run();
+  try {
+    await db.transaction(async (tx) => {
+      for (let idx = 0; idx < normalized.length; idx++) {
+        const item = normalized[idx];
+        const existing = existingByRepoId.get(item.githubRepoId)!;
+        await tx
+          .update(schema.githubRepositorySelections)
+          .set({
+            displayOrder: idx,
+            isFeatured:
+              typeof item.isFeatured === 'boolean'
+                ? item.isFeatured
+                  ? 1
+                  : 0
+                : existing.isFeatured,
+            isVisible:
+              typeof item.isVisible === 'boolean'
+                ? item.isVisible
+                  ? 1
+                  : 0
+                : existing.isVisible,
+            updatedAt: now,
+          })
+          .where(eq(schema.githubRepositorySelections.id, existing.id));
+      }
     });
-  });
+  } catch (error) {
+    throw sanitizeDbError(error, 'updateGitHubRepositoryOrder');
+  }
 }
 
-export function getPublicCuratedGitHubRepos(db: AppDatabase) {
-  const rows = db
-    .select()
-    .from(schema.githubRepositorySelections)
-    .orderBy(
-      asc(schema.githubRepositorySelections.displayOrder),
-      desc(schema.githubRepositorySelections.isFeatured),
-      desc(schema.githubRepositorySelections.githubUpdatedAt)
-    )
-    .all()
-    .filter((r) => r.isSelected === 1 && r.isVisible === 1 && r.isAvailable === 1);
+export async function getPublicCuratedGitHubRepos(db: AppDatabase) {
+  try {
+    const allRows = await db
+      .select()
+      .from(schema.githubRepositorySelections)
+      .orderBy(
+        asc(schema.githubRepositorySelections.displayOrder),
+        desc(schema.githubRepositorySelections.isFeatured),
+        desc(schema.githubRepositorySelections.githubUpdatedAt)
+      );
 
-  return rows.map((row) => ({
-    id: row.githubRepoId,
-    name: row.repositoryName,
-    description: row.descriptionOverride || row.defaultDescription || null,
-    html_url: row.repositoryUrl,
-    language: row.language,
-    updated_at: row.githubUpdatedAt,
-    starsCount: row.starsCount,
-    forksCount: row.forksCount,
-    isFeatured: row.isFeatured === 1,
-  }));
+    const rows = allRows.filter(
+      (r) => r.isSelected === 1 && r.isVisible === 1 && r.isAvailable === 1
+    );
+
+    return rows.map((row) => ({
+      id: row.githubRepoId,
+      name: row.repositoryName,
+      description: row.descriptionOverride || row.defaultDescription || null,
+      html_url: row.repositoryUrl,
+      language: row.language,
+      updated_at: row.githubUpdatedAt,
+      starsCount: row.starsCount,
+      forksCount: row.forksCount,
+      isFeatured: row.isFeatured === 1,
+    }));
+  } catch (error) {
+    throw sanitizeDbError(error, 'getPublicCuratedGitHubRepos');
+  }
 }

@@ -1,21 +1,44 @@
+import { relations } from 'drizzle-orm';
 import {
-  blob,
+  bigint,
+  customType,
   index,
   integer,
-  sqliteTable,
+  pgTable,
+  serial,
   text,
-} from 'drizzle-orm/sqlite-core';
+  timestamp,
+} from 'drizzle-orm/pg-core';
 
-export const adminUsers = sqliteTable('admin_users', {
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType() {
+    return 'bytea';
+  },
+});
+
+export const schemaMigrations = pgTable('_schema_migrations', {
+  id: text('id').primaryKey(),
+  appliedAt: bigint('applied_at', { mode: 'number' }).notNull(),
+});
+
+export const users = pgTable('users', {
+  id: serial('id').primaryKey(),
+  uid: text('uid').notNull().unique(),
+  email: text('email').notNull(),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const adminUsers = pgTable('admin_users', {
   id: text('id').primaryKey(),
   username: text('username').notNull().unique(),
   email: text('email').notNull().unique(),
   passwordHash: text('password_hash').notNull(),
-  createdAt: integer('created_at').notNull(),
-  updatedAt: integer('updated_at').notNull(),
+  firebaseUid: text('firebase_uid').unique(),
+  createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+  updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
 });
 
-export const sessions = sqliteTable(
+export const sessions = pgTable(
   'sessions',
   {
     id: text('id').primaryKey(),
@@ -24,10 +47,10 @@ export const sessions = sqliteTable(
       .notNull()
       .references(() => adminUsers.id, { onDelete: 'cascade' }),
     csrfToken: text('csrf_token').notNull(),
-    expiresAt: integer('expires_at').notNull(),
+    expiresAt: bigint('expires_at', { mode: 'number' }).notNull(),
     userAgent: text('user_agent'),
     ipAddress: text('ip_address'),
-    createdAt: integer('created_at').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
   },
   (table) => [
     index('idx_sessions_admin_user').on(table.adminUserId),
@@ -35,7 +58,7 @@ export const sessions = sqliteTable(
   ]
 );
 
-export const aboutContent = sqliteTable('about_content', {
+export const aboutContent = pgTable('about_content', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   professionalTitle: text('professional_title').notNull(),
@@ -53,10 +76,10 @@ export const aboutContent = sqliteTable('about_content', {
   personalPhilosophy: text('personal_philosophy').notNull(),
   secondaryDescription: text('secondary_description').notNull(),
   portraitUrl: text('portrait_url').notNull(),
-  updatedAt: integer('updated_at').notNull(),
+  updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
 });
 
-export const projects = sqliteTable(
+export const projects = pgTable(
   'projects',
   {
     id: text('id').primaryKey(),
@@ -76,8 +99,8 @@ export const projects = sqliteTable(
     isPublished: integer('is_published').notNull().default(1),
     displayOrder: integer('display_order').notNull().default(0),
     projectDate: text('project_date'),
-    createdAt: integer('created_at').notNull(),
-    updatedAt: integer('updated_at').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
   },
   (table) => [
     index('idx_projects_published_order').on(
@@ -88,7 +111,7 @@ export const projects = sqliteTable(
   ]
 );
 
-export const projectImages = sqliteTable(
+export const projectImages = pgTable(
   'project_images',
   {
     id: text('id').primaryKey(),
@@ -98,12 +121,12 @@ export const projectImages = sqliteTable(
     imageUrl: text('image_url').notNull(),
     caption: text('caption').notNull(),
     displayOrder: integer('display_order').notNull().default(0),
-    createdAt: integer('created_at').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
   },
   (table) => [index('idx_project_images_project').on(table.projectId)]
 );
 
-export const roadmapChapters = sqliteTable(
+export const roadmapChapters = pgTable(
   'roadmap_chapters',
   {
     id: text('id').primaryKey(),
@@ -115,13 +138,13 @@ export const roadmapChapters = sqliteTable(
     timeframe: text('timeframe'),
     displayOrder: integer('display_order').notNull().default(0),
     isPublished: integer('is_published').notNull().default(1),
-    createdAt: integer('created_at').notNull(),
-    updatedAt: integer('updated_at').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
   },
   (table) => [index('idx_roadmap_chapters_order').on(table.displayOrder)]
 );
 
-export const roadmapMilestones = sqliteTable(
+export const roadmapMilestones = pgTable(
   'roadmap_milestones',
   {
     id: text('id').primaryKey(),
@@ -134,13 +157,13 @@ export const roadmapMilestones = sqliteTable(
     status: text('status').notNull().default('Upcoming'),
     timeframe: text('timeframe'),
     displayOrder: integer('display_order').notNull().default(0),
-    createdAt: integer('created_at').notNull(),
-    updatedAt: integer('updated_at').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
   },
   (table) => [index('idx_roadmap_milestones_chapter').on(table.chapterId)]
 );
 
-export const resumeRoles = sqliteTable(
+export const resumeRoles = pgTable(
   'resume_roles',
   {
     id: text('id').primaryKey(),
@@ -148,8 +171,8 @@ export const resumeRoles = sqliteTable(
     shortDescription: text('short_description'),
     isPublished: integer('is_published').notNull().default(1),
     displayOrder: integer('display_order').notNull().default(0),
-    createdAt: integer('created_at').notNull(),
-    updatedAt: integer('updated_at').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
   },
   (table) => [
     index('idx_resume_roles_published_order').on(
@@ -159,7 +182,7 @@ export const resumeRoles = sqliteTable(
   ]
 );
 
-export const resumeFiles = sqliteTable(
+export const resumeFiles = pgTable(
   'resume_files',
   {
     id: text('id').primaryKey(),
@@ -172,14 +195,14 @@ export const resumeFiles = sqliteTable(
     mimeType: text('mime_type').notNull(),
     sizeBytes: integer('size_bytes').notNull(),
     isActive: integer('is_active').notNull().default(1),
-    uploadedAt: integer('uploaded_at').notNull(),
+    uploadedAt: bigint('uploaded_at', { mode: 'number' }).notNull(),
   },
   (table) => [
     index('idx_resume_files_role_active').on(table.roleId, table.isActive),
   ]
 );
 
-export const contactMessages = sqliteTable(
+export const contactMessages = pgTable(
   'contact_messages',
   {
     id: text('id').primaryKey(),
@@ -191,7 +214,7 @@ export const contactMessages = sqliteTable(
     message: text('message').notNull(),
     isRead: integer('is_read').notNull().default(0),
     ipHash: text('ip_hash'),
-    createdAt: integer('created_at').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
   },
   (table) => [
     index('idx_contact_messages_read_created').on(
@@ -201,21 +224,23 @@ export const contactMessages = sqliteTable(
   ]
 );
 
-export const storedObjects = sqliteTable('stored_objects', {
+export const storedObjects = pgTable('stored_objects', {
   storageKey: text('storage_key').primaryKey(),
   bucketType: text('bucket_type').notNull(),
   mimeType: text('mime_type').notNull(),
   sizeBytes: integer('size_bytes').notNull(),
   originalFilename: text('original_filename').notNull(),
-  data: blob('data', { mode: 'buffer' }).notNull(),
-  createdAt: integer('created_at').notNull(),
+  data: bytea('data').notNull(),
+  createdAt: bigint('created_at', { mode: 'number' }).notNull(),
 });
 
-export const githubRepositorySelections = sqliteTable(
+export const githubRepositorySelections = pgTable(
   'github_repository_selections',
   {
     id: text('id').primaryKey(),
-    githubRepoId: integer('github_repo_id').notNull().unique(),
+    githubRepoId: bigint('github_repo_id', { mode: 'number' })
+      .notNull()
+      .unique(),
     repositoryName: text('repository_name').notNull(),
     fullName: text('full_name').notNull(),
     repositoryUrl: text('repository_url').notNull(),
@@ -232,8 +257,8 @@ export const githubRepositorySelections = sqliteTable(
     isFeatured: integer('is_featured').notNull().default(0),
     isAvailable: integer('is_available').notNull().default(1),
     displayOrder: integer('display_order').notNull().default(0),
-    createdAt: integer('created_at').notNull(),
-    updatedAt: integer('updated_at').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
   },
   (table) => [
     index('idx_github_repos_selected_order').on(
@@ -244,3 +269,53 @@ export const githubRepositorySelections = sqliteTable(
     ),
   ]
 );
+
+export const adminUsersRelations = relations(adminUsers, ({ many }) => ({
+  sessions: many(sessions),
+}));
+
+export const sessionsRelations = relations(sessions, ({ one }) => ({
+  adminUser: one(adminUsers, {
+    fields: [sessions.adminUserId],
+    references: [adminUsers.id],
+  }),
+}));
+
+export const projectsRelations = relations(projects, ({ many }) => ({
+  images: many(projectImages),
+}));
+
+export const projectImagesRelations = relations(projectImages, ({ one }) => ({
+  project: one(projects, {
+    fields: [projectImages.projectId],
+    references: [projects.id],
+  }),
+}));
+
+export const roadmapChaptersRelations = relations(
+  roadmapChapters,
+  ({ many }) => ({
+    milestones: many(roadmapMilestones),
+  })
+);
+
+export const roadmapMilestonesRelations = relations(
+  roadmapMilestones,
+  ({ one }) => ({
+    chapter: one(roadmapChapters, {
+      fields: [roadmapMilestones.chapterId],
+      references: [roadmapChapters.id],
+    }),
+  })
+);
+
+export const resumeRolesRelations = relations(resumeRoles, ({ many }) => ({
+  files: many(resumeFiles),
+}));
+
+export const resumeFilesRelations = relations(resumeFiles, ({ one }) => ({
+  role: one(resumeRoles, {
+    fields: [resumeFiles.roleId],
+    references: [resumeRoles.id],
+  }),
+}));

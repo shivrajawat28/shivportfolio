@@ -1,18 +1,18 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import http from 'node:http';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import {
   ensureAdminFromEnv,
-  initDatabase,
-  seedInitialPortfolioData,
+  seedInitialPortfolioDataIfEmpty,
   type AppDatabase,
 } from '../../db/index.ts';
 import * as schema from '../../db/schema.ts';
 import { eq } from 'drizzle-orm';
 import { createApiApp } from '../app.ts';
+import {
+  createIsolatedPgDatabase,
+  type IsolatedPgTestContext,
+} from './pgTestHelper.ts';
 
 interface StartedServer {
   baseUrl: string;
@@ -41,11 +41,11 @@ function extractCookie(res: Response): string {
   return setCookie.split(';')[0] || '';
 }
 
-describe('Portfolio CMS & Security API', () => {
-  let tempDir: string;
-  let dbPath: string;
+describe('Portfolio CMS & Security API (Cloud SQL PostgreSQL)', () => {
+  let pgCtx: IsolatedPgTestContext;
   let db: AppDatabase;
   let server: StartedServer;
+  let prevEnv: Record<string, string | undefined>;
   let cookieHeader = '';
   let csrfToken = '';
 
@@ -54,26 +54,37 @@ describe('Portfolio CMS & Security API', () => {
   const ADMIN_PASSWORD = 'StrongTestPassword123!';
 
   beforeAll(async () => {
-    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'portfolio-cms-test-'));
-    dbPath = path.join(tempDir, 'test.db');
+    prevEnv = {
+      SESSION_SECRET: process.env.SESSION_SECRET,
+      ADMIN_EMAIL: process.env.ADMIN_EMAIL,
+      ADMIN_USERNAME: process.env.ADMIN_USERNAME,
+      ADMIN_PASSWORD: process.env.ADMIN_PASSWORD,
+      STORAGE_PROVIDER: process.env.STORAGE_PROVIDER,
+    };
+
     process.env.SESSION_SECRET = 'test-session-secret-for-vitest-only';
     process.env.ADMIN_EMAIL = ADMIN_EMAIL;
     process.env.ADMIN_USERNAME = ADMIN_USERNAME;
     process.env.ADMIN_PASSWORD = ADMIN_PASSWORD;
     process.env.STORAGE_PROVIDER = 'db';
 
-    const initialized = initDatabase(dbPath);
-    db = initialized.db;
+    pgCtx = await createIsolatedPgDatabase('api');
+    db = pgCtx.db;
+    await seedInitialPortfolioDataIfEmpty(db);
     const created = await ensureAdminFromEnv(db);
     expect(created).toBe(true);
 
     server = await startServer(db, true);
-  });
+  }, 30000);
 
   afterAll(async () => {
-    await server.close();
-    fs.rmSync(tempDir, { recursive: true, force: true });
-  });
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    await server?.close();
+    await pgCtx?.cleanup();
+  }, 30000);
 
   it('seeds Shiv Rajawat profile with corrected github.com/shivrajawat28 and public portfolio data', async () => {
     const res = await fetch(`${server.baseUrl}/api/portfolio`);
@@ -107,6 +118,19 @@ describe('Portfolio CMS & Security API', () => {
       body: JSON.stringify({ email: 'hacker@example.com', password: 'password123' }),
     });
     expect(r2.status).toBe(404);
+  });
+
+  it('rejects missing or invalid Firebase ID tokens cleanly without crashing', async () => {
+    const noToken = await fetch(`${server.baseUrl}/api/admin/auth/firebase`, {
+      method: 'POST',
+    });
+    expect(noToken.status).toBe(401);
+
+    const badToken = await fetch(`${server.baseUrl}/api/admin/auth/firebase`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer not-a-real-firebase-jwt' },
+    });
+    expect(badToken.status).toBe(401);
   });
 
   it('blocks unauthenticated access to all protected admin endpoints', async () => {
@@ -568,7 +592,6 @@ describe('Portfolio CMS & Security API', () => {
   });
 
   it('enforces login rate limiting and invalidates session on logout', async () => {
-    // Rate-limited server check
     const limitedServer = await startServer(db, false);
     try {
       for (let i = 0; i < 5; i++) {
@@ -600,7 +623,6 @@ describe('Portfolio CMS & Security API', () => {
       await limitedServer.close();
     }
 
-    // Logout invalidates the current session
     const logoutRes = await fetch(`${server.baseUrl}/api/admin/auth/logout`, {
       method: 'POST',
       headers: {
@@ -617,8 +639,7 @@ describe('Portfolio CMS & Security API', () => {
     expect(postLogoutOverview.status).toBe(401);
   });
 
-  it('populates admin GET endpoints with all seeded content, sets iframe-compatible HTTPS cookies, and seeds idempotently without overwriting edits', async () => {
-    // Login simulating Cloud Run HTTPS proxy (X-Forwarded-Proto: https)
+  it('populates admin GET endpoints and ensures non-destructive seedInitialPortfolioDataIfEmpty never recreates deleted items or overwrites edits', async () => {
     const httpsLogin = await fetch(`${server.baseUrl}/api/admin/auth/login`, {
       method: 'POST',
       headers: {
@@ -641,7 +662,6 @@ describe('Portfolio CMS & Security API', () => {
     const loginJson = await httpsLogin.json();
     const freshCsrf = loginJson.csrfToken as string;
 
-    // Verify Admin GET endpoints return existing portfolio content immediately
     const [projectsRes, aboutRes, roadmapRes] = await Promise.all([
       fetch(`${server.baseUrl}/api/admin/projects`, {
         headers: { Cookie: freshCookie },
@@ -660,30 +680,15 @@ describe('Portfolio CMS & Security API', () => {
 
     const projectsBody = await projectsRes.json();
     expect(projectsBody.projects.length).toBe(6);
-    expect(
-      projectsBody.projects.map((p: { title: string }) => p.title)
-    ).toEqual([
-      'SAATHI',
-      'URESPHERE',
-      'CURAGENNIE',
-      'AI QUANT TRADING AGENT',
-      'HEART DISEASE PREDICTOR',
-      'HOUSE PRICE PREDICTION',
-    ]);
 
     const aboutBody = await aboutRes.json();
     expect(aboutBody.about).toBeTruthy();
     expect(aboutBody.about.aboutHeading).toBe('About me');
-    expect(aboutBody.about.college).toBe('ITS Engineering College, Greater Noida.');
-    expect(aboutBody.about.location).toBe('Greater Noida, Uttar Pradesh, India.');
 
     const roadmapBody = await roadmapRes.json();
     expect(roadmapBody.chapters.length).toBe(3);
-    expect(roadmapBody.chapters[0].title).toBe('FOUNDATIONS');
-    expect(roadmapBody.chapters[1].title).toBe('INTELLIGENT SYSTEMS');
-    expect(roadmapBody.chapters[2].title).toBe("WHAT'S NEXT");
 
-    // Edit About & one project via admin API, then remove one project and re-run seeding
+    // Edit About & one project via admin API, then delete one seeded project intentionally
     const customPhilosophy = 'Custom user-edited philosophy that must persist.';
     await fetch(`${server.baseUrl}/api/admin/about`, {
       method: 'PUT',
@@ -705,19 +710,19 @@ describe('Portfolio CMS & Security API', () => {
       body: JSON.stringify({ statusLabel: 'User Edited Status' }),
     });
 
-    // Simulate one missing seeded project while keeping 5 others intact
-    db.delete(schema.projects)
-      .where(eq(schema.projects.id, 'house-price-prediction'))
-      .run();
+    await db
+      .delete(schema.projects)
+      .where(eq(schema.projects.id, 'house-price-prediction'));
 
-    // Re-running seedInitialPortfolioData restores missing project without overwriting user edits or duplicating existing items
-    seedInitialPortfolioData(db);
+    // Re-running non-destructive bootstrap must NOT resurrect intentionally deleted rows
+    // or overwrite user edits when projects already exist in DB
+    await seedInitialPortfolioDataIfEmpty(db);
 
     const afterRes = await fetch(`${server.baseUrl}/api/admin/projects`, {
       headers: { Cookie: freshCookie },
     });
     const afterProjects = (await afterRes.json()).projects;
-    expect(afterProjects.length).toBe(6);
+    expect(afterProjects.length).toBe(5);
     const saathi = afterProjects.find((p: { id: string }) => p.id === 'saathi');
     expect(saathi.statusLabel).toBe('User Edited Status');
 

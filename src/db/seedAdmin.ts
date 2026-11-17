@@ -2,7 +2,7 @@ import 'dotenv/config';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { eq, or } from 'drizzle-orm';
-import { initDatabase } from './index.ts';
+import { closeDatabase, db } from './index.ts';
 import * as schema from './schema.ts';
 
 async function main() {
@@ -24,8 +24,7 @@ async function main() {
     process.exit(1);
   }
 
-  const { db } = initDatabase();
-  const existing = db
+  const [existing] = await db
     .select()
     .from(schema.adminUsers)
     .where(
@@ -33,39 +32,40 @@ async function main() {
         eq(schema.adminUsers.email, email),
         eq(schema.adminUsers.username, username)
       )
-    )
-    .get();
+    );
 
   const passwordHash = await bcrypt.hash(password, 12);
   const now = Date.now();
 
   if (existing) {
-    db.update(schema.adminUsers)
+    await db
+      .update(schema.adminUsers)
       .set({
         email,
         username,
         passwordHash,
         updatedAt: now,
       })
-      .where(eq(schema.adminUsers.id, existing.id))
-      .run();
+      .where(eq(schema.adminUsers.id, existing.id));
     console.log(`Updated admin credentials for ${email} (${username}).`);
   } else {
-    db.insert(schema.adminUsers)
-      .values({
-        id: crypto.randomUUID(),
-        username,
-        email,
-        passwordHash,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .run();
+    await db.insert(schema.adminUsers).values({
+      id: crypto.randomUUID(),
+      username,
+      email,
+      passwordHash,
+      firebaseUid: null,
+      createdAt: now,
+      updatedAt: now,
+    });
     console.log(`Created admin account for ${email} (${username}).`);
   }
+
+  await closeDatabase();
 }
 
-main().catch((err) => {
+main().catch(async (err) => {
   console.error('Failed to seed admin user:', err);
+  await closeDatabase();
   process.exit(1);
 });

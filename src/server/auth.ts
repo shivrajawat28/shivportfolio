@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import type { CookieOptions, NextFunction, Request, Response } from 'express';
 import { eq } from 'drizzle-orm';
-import type { AppDatabase } from '../db/index.ts';
+import { sanitizeDbError, type AppDatabase } from '../db/index.ts';
 import * as schema from '../db/schema.ts';
 
 export const SESSION_COOKIE_NAME = 'sr_admin_session';
@@ -28,19 +28,19 @@ export function hashToken(rawToken: string): string {
     .digest('hex');
 }
 
-export function createAdminSession(
+export async function createAdminSession(
   db: AppDatabase,
   adminUserId: string,
   req: Request
-): { rawToken: string; csrfToken: string; expiresAt: number } {
+): Promise<{ rawToken: string; csrfToken: string; expiresAt: number }> {
   const now = Date.now();
   const rawToken = crypto.randomBytes(32).toString('hex');
   const csrfToken = crypto.randomBytes(24).toString('hex');
   const tokenHash = hashToken(rawToken);
   const expiresAt = now + SESSION_TTL_MS;
 
-  db.insert(schema.sessions)
-    .values({
+  try {
+    await db.insert(schema.sessions).values({
       id: crypto.randomUUID(),
       tokenHash,
       adminUserId,
@@ -49,8 +49,10 @@ export function createAdminSession(
       userAgent: (req.headers['user-agent'] || '').slice(0, 256) || null,
       ipAddress: (req.ip || '').slice(0, 64) || null,
       createdAt: now,
-    })
-    .run();
+    });
+  } catch (error) {
+    throw sanitizeDbError(error, 'createAdminSession');
+  }
 
   return { rawToken, csrfToken, expiresAt };
 }
@@ -127,7 +129,7 @@ function getAllowedHosts(req: Request): Set<string> {
 }
 
 export function requireAdminAuth(db: AppDatabase) {
-  return (
+  return async (
     req: AuthenticatedAdminRequest,
     res: Response,
     next: NextFunction
@@ -145,124 +147,129 @@ export function requireAdminAuth(db: AppDatabase) {
       return;
     }
 
-    const tokenHash = hashToken(rawToken);
-    const session = db
-      .select()
-      .from(schema.sessions)
-      .where(eq(schema.sessions.tokenHash, tokenHash))
-      .get();
+    try {
+      const tokenHash = hashToken(rawToken);
+      const [session] = await db
+        .select()
+        .from(schema.sessions)
+        .where(eq(schema.sessions.tokenHash, tokenHash));
 
-    if (!session) {
-      console.warn('[auth] Rejected request with unknown session cookie:', {
-        method: req.method,
-        path: req.path,
-      });
-      res.status(401).json({
-        error: 'Session expired — please log in again.',
-        code: 'SESSION_EXPIRED',
-      });
-      return;
-    }
+      if (!session) {
+        console.warn('[auth] Rejected request with unknown session cookie:', {
+          method: req.method,
+          path: req.path,
+        });
+        res.status(401).json({
+          error: 'Session expired — please log in again.',
+          code: 'SESSION_EXPIRED',
+        });
+        return;
+      }
 
-    if (session.expiresAt <= Date.now()) {
-      db.delete(schema.sessions)
-        .where(eq(schema.sessions.id, session.id))
-        .run();
-      clearSessionCookie(res, req);
-      console.warn('[auth] Rejected expired session:', {
-        method: req.method,
-        path: req.path,
-      });
-      res.status(401).json({
-        error: 'Session expired — please log in again.',
-        code: 'SESSION_EXPIRED',
-      });
-      return;
-    }
+      if (session.expiresAt <= Date.now()) {
+        await db
+          .delete(schema.sessions)
+          .where(eq(schema.sessions.id, session.id));
+        clearSessionCookie(res, req);
+        console.warn('[auth] Rejected expired session:', {
+          method: req.method,
+          path: req.path,
+        });
+        res.status(401).json({
+          error: 'Session expired — please log in again.',
+          code: 'SESSION_EXPIRED',
+        });
+        return;
+      }
 
-    const adminUser = db
-      .select({
-        id: schema.adminUsers.id,
-        username: schema.adminUsers.username,
-        email: schema.adminUsers.email,
-      })
-      .from(schema.adminUsers)
-      .where(eq(schema.adminUsers.id, session.adminUserId))
-      .get();
+      const [adminUser] = await db
+        .select({
+          id: schema.adminUsers.id,
+          username: schema.adminUsers.username,
+          email: schema.adminUsers.email,
+        })
+        .from(schema.adminUsers)
+        .where(eq(schema.adminUsers.id, session.adminUserId));
 
-    if (!adminUser) {
-      res.status(401).json({
-        error: 'Session expired — please log in again.',
-        code: 'SESSION_EXPIRED',
-      });
-      return;
-    }
+      if (!adminUser) {
+        res.status(401).json({
+          error: 'Session expired — please log in again.',
+          code: 'SESSION_EXPIRED',
+        });
+        return;
+      }
 
-    // Enforce CSRF token & same-origin check on state-changing requests
-    const method = req.method.toUpperCase();
-    if (
-      method === 'POST' ||
-      method === 'PUT' ||
-      method === 'PATCH' ||
-      method === 'DELETE'
-    ) {
-      const origin = req.headers.origin;
-      const allowedHosts = getAllowedHosts(req);
-      if (origin && allowedHosts.size > 0) {
-        try {
-          const originHost = new URL(origin).host.toLowerCase();
-          if (!allowedHosts.has(originHost)) {
-            console.warn('[auth] Blocked cross-origin state-changing request:', {
+      // Enforce CSRF token & same-origin check on state-changing requests
+      const method = req.method.toUpperCase();
+      if (
+        method === 'POST' ||
+        method === 'PUT' ||
+        method === 'PATCH' ||
+        method === 'DELETE'
+      ) {
+        const origin = req.headers.origin;
+        const allowedHosts = getAllowedHosts(req);
+        if (origin && allowedHosts.size > 0) {
+          try {
+            const originHost = new URL(origin).host.toLowerCase();
+            if (!allowedHosts.has(originHost)) {
+              console.warn('[auth] Blocked cross-origin state-changing request:', {
+                method: req.method,
+                path: req.path,
+                originHost,
+                allowedHosts: Array.from(allowedHosts),
+              });
+              res.status(403).json({
+                error:
+                  'Cross-origin request rejected — please reload the admin dashboard from the application URL.',
+                code: 'ORIGIN_MISMATCH',
+              });
+              return;
+            }
+          } catch {
+            console.warn('[auth] Blocked request with malformed Origin header:', {
               method: req.method,
               path: req.path,
-              originHost,
-              allowedHosts: Array.from(allowedHosts),
             });
             res.status(403).json({
-              error:
-                'Cross-origin request rejected — please reload the admin dashboard from the application URL.',
-              code: 'ORIGIN_MISMATCH',
+              error: 'Invalid Origin header.',
+              code: 'ORIGIN_INVALID',
             });
             return;
           }
-        } catch {
-          console.warn('[auth] Blocked request with malformed Origin header:', {
+        }
+
+        const providedCsrf = req.headers['x-csrf-token'];
+        if (
+          typeof providedCsrf !== 'string' ||
+          !constantTimeEquals(providedCsrf, session.csrfToken)
+        ) {
+          console.warn('[auth] Blocked request with invalid or missing CSRF token:', {
             method: req.method,
             path: req.path,
+            hasHeader: typeof providedCsrf === 'string' && providedCsrf.length > 0,
           });
           res.status(403).json({
-            error: 'Invalid Origin header.',
-            code: 'ORIGIN_INVALID',
+            error:
+              'CSRF validation failed — please refresh the admin session and try again.',
+            code: 'CSRF_INVALID',
           });
           return;
         }
       }
 
-      const providedCsrf = req.headers['x-csrf-token'];
-      if (
-        typeof providedCsrf !== 'string' ||
-        !constantTimeEquals(providedCsrf, session.csrfToken)
-      ) {
-        console.warn('[auth] Blocked request with invalid or missing CSRF token:', {
-          method: req.method,
-          path: req.path,
-          hasHeader: typeof providedCsrf === 'string' && providedCsrf.length > 0,
-        });
-        res.status(403).json({
-          error:
-            'CSRF validation failed — please refresh the admin session and try again.',
-          code: 'CSRF_INVALID',
-        });
-        return;
-      }
+      req.adminUser = adminUser;
+      req.adminSession = {
+        id: session.id,
+        csrfToken: session.csrfToken,
+        expiresAt: session.expiresAt,
+      };
+      next();
+    } catch (error) {
+      console.error('[auth] Database error while verifying session:', error);
+      res.status(503).json({
+        error: 'Authentication service temporarily unavailable. Please try again shortly.',
+      });
     }
-
-    req.adminUser = adminUser;
-    req.adminSession = {
-      id: session.id,
-      csrfToken: session.csrfToken,
-      expiresAt: session.expiresAt,
-    };
-    next();
   };
 }

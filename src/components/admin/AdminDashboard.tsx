@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowUpRight,
   Compass,
+  Download,
   FileText,
   FolderKanban,
   Github,
@@ -13,9 +14,12 @@ import {
   UserCircle2,
   X,
 } from 'lucide-react';
+import { signOut } from 'firebase/auth';
+import { auth } from '../../lib/firebase';
 import {
   AdminApiError,
   adminRequest,
+  downloadAdminBackupArchive,
   type AdminOverviewStats,
   type AdminUser,
 } from './adminApi';
@@ -67,6 +71,12 @@ export function AdminDashboard({
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
+  const [exportingBackup, setExportingBackup] = useState(false);
+  const [lastExportSummary, setLastExportSummary] = useState<{
+    filename: string;
+    recordsTotal: number | null;
+    assetsTotal: number | null;
+  } | null>(null);
 
   const notify = useCallback((type: 'success' | 'error', text: string) => {
     setToast({ type, text });
@@ -149,7 +159,48 @@ export function AdminDashboard({
     } catch {
       // Clear local state regardless
     }
+    await signOut(auth).catch(() => {});
     onLogout();
+  };
+
+  const handleExportBackup = async () => {
+    setExportingBackup(true);
+    try {
+      const result = await downloadAdminBackupArchive(csrfToken);
+      const objectUrl = URL.createObjectURL(result.blob);
+      const anchor = document.createElement('a');
+      anchor.href = objectUrl;
+      anchor.download = result.filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+
+      setLastExportSummary({
+        filename: result.filename,
+        recordsTotal: result.recordsTotal,
+        assetsTotal: result.assetsTotal,
+      });
+      notify(
+        'success',
+        `Downloaded ${result.filename}${
+          result.recordsTotal !== null
+            ? ` (${result.recordsTotal} records, ${result.assetsTotal ?? 0} assets)`
+            : ''
+        }.`
+      );
+    } catch (err) {
+      if (err instanceof AdminApiError && err.status === 401) {
+        onSessionExpired();
+        return;
+      }
+      notify(
+        'error',
+        err instanceof Error ? err.message : 'Failed to export CMS backup archive.'
+      );
+    } finally {
+      setExportingBackup(false);
+    }
   };
 
   const navItems: Array<{
@@ -288,13 +339,24 @@ export function AdminDashboard({
 
         {activeTab === 'overview' && (
           <div className="flex flex-col gap-8">
-            <div>
-              <h2 className="text-2xl sm:text-3xl font-bold uppercase tracking-wide text-[#D7E2EA]">
-                Dashboard Overview
-              </h2>
-              <p className="text-sm font-light text-[#D7E2EA]/60">
-                Real-time portfolio metrics pulled directly from your database.
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <h2 className="text-2xl sm:text-3xl font-bold uppercase tracking-wide text-[#D7E2EA]">
+                  Dashboard Overview
+                </h2>
+                <p className="text-sm font-light text-[#D7E2EA]/60">
+                  Real-time portfolio metrics pulled directly from your database.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleExportBackup}
+                disabled={exportingBackup}
+                className="inline-flex items-center gap-2 rounded-full border border-[#D7E2EA]/30 bg-[#121212] px-5 py-2.5 text-xs font-medium uppercase tracking-widest text-[#D7E2EA] hover:bg-[#D7E2EA] hover:text-[#0C0C0C] transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{exportingBackup ? 'Preparing Archive...' : 'Export Backup (.zip)'}</span>
+              </button>
             </div>
 
             {overviewError && (
@@ -474,6 +536,48 @@ export function AdminDashboard({
                 route uploaded cover images and private PDF resumes directly to
                 cloud object buckets.
               </p>
+            </div>
+
+            <div className="rounded-[28px] border border-[#D7E2EA]/20 bg-[#121212] p-6 flex flex-col gap-4">
+              <div className="flex flex-col gap-1">
+                <span className="text-xs uppercase tracking-widest text-[#D7E2EA]/50">
+                  Migration Safety Backup
+                </span>
+                <h3 className="text-base font-medium uppercase tracking-wide text-[#D7E2EA]">
+                  Export All CMS Data &amp; Media Archive
+                </h3>
+                <p className="text-xs font-light text-[#D7E2EA]/65 leading-relaxed">
+                  Downloads a ZIP archive containing <code>database.json</code>,{' '}
+                  <code>manifest.json</code> (record counts, filenames, MIME
+                  types, sizes, and SHA-256 checksums),{' '}
+                  <code>checksums.sha256</code>, and accessible cover images,
+                  screenshots, and resume PDFs. Read-only and available only to
+                  your authenticated admin session.
+                </p>
+              </div>
+              {lastExportSummary && (
+                <div className="rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200">
+                  Last export: <code>{lastExportSummary.filename}</code>
+                  {lastExportSummary.recordsTotal !== null
+                    ? ` — ${lastExportSummary.recordsTotal} records, ${
+                        lastExportSummary.assetsTotal ?? 0
+                      } assets`
+                    : ''}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={handleExportBackup}
+                disabled={exportingBackup}
+                className="self-start inline-flex items-center gap-2 rounded-full bg-[#D7E2EA] text-[#0C0C0C] px-6 py-2.5 text-xs font-semibold uppercase tracking-widest cursor-pointer disabled:opacity-50"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>
+                  {exportingBackup
+                    ? 'Generating Backup Archive...'
+                    : 'Download Full CMS Backup (.zip)'}
+                </span>
+              </button>
             </div>
 
             <form

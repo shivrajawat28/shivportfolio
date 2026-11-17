@@ -7,7 +7,7 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3';
 import { eq } from 'drizzle-orm';
-import type { AppDatabase } from '../db/index.ts';
+import { sanitizeDbError, type AppDatabase } from '../db/index.ts';
 import * as schema from '../db/schema.ts';
 
 export type StorageDriver = 's3' | 'supabase' | 'db';
@@ -130,10 +130,9 @@ export async function uploadObject(params: {
     return { storageKey, storageProvider: 'supabase', publicUrl };
   }
 
-  // Persistent DB-backed object store fallback
-  params.db
-    .insert(schema.storedObjects)
-    .values({
+  // Persistent Cloud SQL PostgreSQL bytea object store
+  try {
+    await params.db.insert(schema.storedObjects).values({
       storageKey,
       bucketType: params.bucketType,
       mimeType: params.mimeType,
@@ -141,8 +140,10 @@ export async function uploadObject(params: {
       originalFilename: params.originalFilename,
       data: params.buffer,
       createdAt: Date.now(),
-    })
-    .run();
+    });
+  } catch (error) {
+    throw sanitizeDbError(error, 'uploadObject');
+  }
 
   const publicUrl =
     params.bucketType === 'public'
@@ -203,18 +204,22 @@ export async function readObjectBuffer(params: {
     };
   }
 
-  const row = params.db
-    .select()
-    .from(schema.storedObjects)
-    .where(eq(schema.storedObjects.storageKey, params.storageKey))
-    .get();
+  try {
+    const [row] = await params.db
+      .select()
+      .from(schema.storedObjects)
+      .where(eq(schema.storedObjects.storageKey, params.storageKey));
 
-  if (!row) return null;
-  return {
-    buffer: row.data,
-    mimeType: row.mimeType,
-    originalFilename: row.originalFilename,
-  };
+    if (!row) return null;
+    const buffer = Buffer.isBuffer(row.data) ? row.data : Buffer.from(row.data);
+    return {
+      buffer,
+      mimeType: row.mimeType,
+      originalFilename: row.originalFilename,
+    };
+  } catch (error) {
+    throw sanitizeDbError(error, 'readObjectBuffer');
+  }
 }
 
 export async function deleteStoredObject(params: {
@@ -257,8 +262,11 @@ export async function deleteStoredObject(params: {
     return;
   }
 
-  params.db
-    .delete(schema.storedObjects)
-    .where(eq(schema.storedObjects.storageKey, params.storageKey))
-    .run();
+  try {
+    await params.db
+      .delete(schema.storedObjects)
+      .where(eq(schema.storedObjects.storageKey, params.storageKey));
+  } catch (error) {
+    throw sanitizeDbError(error, 'deleteStoredObject');
+  }
 }

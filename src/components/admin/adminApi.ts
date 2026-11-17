@@ -263,3 +263,46 @@ export async function uploadAdminResumePdf(
     uploadedAt: data.uploadedAt || Date.now(),
   };
 }
+
+export async function downloadAdminBackupArchive(csrfToken: string): Promise<{
+  filename: string;
+  blob: Blob;
+  recordsTotal: number | null;
+  assetsTotal: number | null;
+}> {
+  const res = await fetch('/api/admin/export', {
+    method: 'POST',
+    headers: {
+      'X-CSRF-Token': csrfToken,
+    },
+    credentials: 'same-origin',
+  });
+
+  if (!res.ok) {
+    const errData = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      code?: string;
+    };
+    throw new AdminApiError(
+      errData.error || getFallbackErrorMessage(res.status),
+      res.status,
+      errData.code
+    );
+  }
+
+  const disposition = res.headers.get('content-disposition') || '';
+  const match = disposition.match(/filename="([^"]+)"/i);
+  const filename =
+    match?.[1] || `portfolio-cms-export-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`;
+
+  const recordsHeader = res.headers.get('x-export-records-total');
+  const assetsHeader = res.headers.get('x-export-assets-total');
+
+  const blob = await res.blob();
+  return {
+    filename,
+    blob,
+    recordsTotal: recordsHeader ? Number(recordsHeader) : null,
+    assetsTotal: assetsHeader ? Number(assetsHeader) : null,
+  };
+}

@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { ArrowLeft, Lock, ShieldAlert } from 'lucide-react';
+import { signInWithPopup, signOut } from 'firebase/auth';
+import { auth, googleAuthProvider } from '../../lib/firebase';
 import { adminRequest, type AdminUser } from './adminApi';
 
 interface AdminLoginProps {
@@ -18,8 +20,34 @@ export function AdminLogin({
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [googleSubmitting, setGoogleSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(initialNotice || null);
   const [cookieBlockedHint, setCookieBlockedHint] = useState(false);
+
+  const verifyCookieAndComplete = async (fallbackData: {
+    adminUser: AdminUser;
+    csrfToken: string;
+  }) => {
+    // Verify browser retained and sent the HTTP-only session cookie
+    const sessionCheck = await adminRequest<{
+      authenticated: boolean;
+      adminUser?: AdminUser;
+      csrfToken?: string;
+    }>('/api/admin/auth/me');
+
+    if (!sessionCheck.authenticated || !sessionCheck.adminUser) {
+      setCookieBlockedHint(true);
+      setError(
+        'Your browser blocked the session cookie inside this embedded frame. Open the Admin Portal in a standalone tab or enable partitioned cookies.'
+      );
+      return;
+    }
+
+    onSuccess({
+      adminUser: sessionCheck.adminUser,
+      csrfToken: sessionCheck.csrfToken || fallbackData.csrfToken,
+    });
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -36,31 +64,60 @@ export function AdminLogin({
         body: { identifier: identifier.trim(), password },
       });
 
-      // Verify browser retained and sent the HTTP-only session cookie
-      const sessionCheck = await adminRequest<{
-        authenticated: boolean;
-        adminUser?: AdminUser;
-        csrfToken?: string;
-      }>('/api/admin/auth/me');
-
-      if (!sessionCheck.authenticated || !sessionCheck.adminUser) {
-        setCookieBlockedHint(true);
-        setError(
-          'Your browser blocked the session cookie inside this embedded frame. Open the Admin Portal in a standalone tab or enable partitioned cookies.'
-        );
-        return;
-      }
-
-      onSuccess({
-        adminUser: sessionCheck.adminUser,
-        csrfToken: sessionCheck.csrfToken || data.csrfToken,
-      });
+      await verifyCookieAndComplete(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign in failed.');
     } finally {
       setSubmitting(false);
     }
   };
+
+  const handleGoogleSignIn = async () => {
+    setError(null);
+    setCookieBlockedHint(false);
+    setGoogleSubmitting(true);
+
+    try {
+      const cred = await signInWithPopup(auth, googleAuthProvider);
+      const idToken = await cred.user.getIdToken();
+
+      const res = await fetch('/api/admin/auth/firebase', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+        },
+        credentials: 'same-origin',
+      });
+
+      const payload = (await res.json().catch(() => ({}))) as {
+        adminUser?: AdminUser;
+        csrfToken?: string;
+        error?: string;
+      };
+
+      if (!res.ok || !payload.adminUser || !payload.csrfToken) {
+        await signOut(auth).catch(() => {});
+        throw new Error(
+          payload.error || 'Google sign-in could not be verified for admin access.'
+        );
+      }
+
+      await verifyCookieAndComplete({
+        adminUser: payload.adminUser,
+        csrfToken: payload.csrfToken,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Google sign-in failed.';
+      if (!message.includes('auth/popup-closed-by-user')) {
+        setError(message);
+      }
+    } finally {
+      setGoogleSubmitting(false);
+    }
+  };
+
+  const busy = submitting || googleSubmitting;
 
   return (
     <div className="min-h-screen bg-[#0C0C0C] text-[#D7E2EA] flex flex-col justify-between p-6 sm:p-10">
@@ -162,7 +219,7 @@ export function AdminLogin({
 
           <button
             type="submit"
-            disabled={submitting || !adminConfigured}
+            disabled={busy || !adminConfigured}
             className="mt-2 w-full rounded-full text-white font-medium uppercase tracking-widest py-3.5 px-8 text-xs sm:text-sm cursor-pointer transition-transform duration-200 hover:scale-[1.01] disabled:opacity-50 disabled:cursor-not-allowed"
             style={{
               background:
@@ -176,6 +233,35 @@ export function AdminLogin({
             {submitting ? 'Signing In...' : 'Sign In'}
           </button>
         </form>
+
+        <div className="my-5 flex items-center gap-3">
+          <div className="h-px flex-1 bg-[#D7E2EA]/15" />
+          <span className="text-[10px] uppercase tracking-[0.2em] text-[#D7E2EA]/40">
+            Or
+          </span>
+          <div className="h-px flex-1 bg-[#D7E2EA]/15" />
+        </div>
+
+        <button
+          type="button"
+          onClick={handleGoogleSignIn}
+          disabled={busy || !adminConfigured}
+          className="w-full rounded-full border border-[#D7E2EA]/30 bg-[#0C0C0C] text-[#D7E2EA] font-medium uppercase tracking-widest py-3 px-6 text-xs cursor-pointer transition-colors hover:bg-[#D7E2EA]/10 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2.5"
+        >
+          <svg
+            className="w-4 h-4 shrink-0"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+          >
+            <path
+              fill="currentColor"
+              d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27c3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10c5.35 0 9.25-3.67 9.25-9.09c0-1.15-.15-1.81-.15-1.81Z"
+            />
+          </svg>
+          <span>
+            {googleSubmitting ? 'Verifying Google...' : 'Sign In with Google'}
+          </span>
+        </button>
       </div>
 
       <div className="text-center text-xs uppercase tracking-widest text-[#D7E2EA]/35">

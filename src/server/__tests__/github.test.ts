@@ -1,15 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import http from 'node:http';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import type { AddressInfo } from 'node:net';
-import {
-  ensureAdminFromEnv,
-  initDatabase,
-  type AppDatabase,
-} from '../../db/index.ts';
+import { ensureAdminFromEnv, type AppDatabase } from '../../db/index.ts';
 import { createApiApp } from '../app.ts';
+import {
+  createIsolatedPgDatabase,
+  type IsolatedPgTestContext,
+} from './pgTestHelper.ts';
 
 interface MockGitHubRepo {
   id: number;
@@ -52,11 +49,12 @@ function extractCookie(res: Response): string {
   return setCookie.split(';')[0] || '';
 }
 
-describe('GitHub Repository Manager & Curated Showcase API', () => {
-  let tempDir: string;
+describe('GitHub Repository Manager & Curated Showcase API (Cloud SQL PostgreSQL)', () => {
+  let pgCtx: IsolatedPgTestContext;
   let db: AppDatabase;
   let baseUrl: string;
   let server: http.Server;
+  let prevEnv: Record<string, string | undefined>;
   let cookieHeader = '';
   let csrfToken = '';
 
@@ -121,19 +119,24 @@ describe('GitHub Repository Manager & Curated Showcase API', () => {
   };
 
   beforeAll(async () => {
-    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'portfolio-gh-test-'));
-    const dbPath = path.join(tempDir, 'gh-test.db');
+    prevEnv = {
+      SESSION_SECRET: process.env.SESSION_SECRET,
+      ADMIN_EMAIL: process.env.ADMIN_EMAIL,
+      ADMIN_USERNAME: process.env.ADMIN_USERNAME,
+      ADMIN_PASSWORD: process.env.ADMIN_PASSWORD,
+      GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+    };
+
     process.env.SESSION_SECRET = 'test-session-secret-github-manager';
     process.env.ADMIN_EMAIL = 'ghadmin@example.com';
     process.env.ADMIN_USERNAME = 'ghadmin';
     process.env.ADMIN_PASSWORD = 'StrongTestPassword123!';
     process.env.GITHUB_TOKEN = 'ghp_test_server_only_secret_token';
 
-    // 115 repositories across 2 paginated GitHub API pages
     mockRepos = Array.from({ length: 115 }, (_, idx) => makeMockRepo(idx + 1));
 
-    const initialized = initDatabase(dbPath);
-    db = initialized.db;
+    pgCtx = await createIsolatedPgDatabase('github');
+    db = pgCtx.db;
     await ensureAdminFromEnv(db);
 
     const app = createApiApp({
@@ -158,15 +161,20 @@ describe('GitHub Repository Manager & Curated Showcase API', () => {
     cookieHeader = extractCookie(loginRes);
     const loginBody = await loginRes.json();
     csrfToken = loginBody.csrfToken;
-  });
+  }, 30000);
 
   afterAll(async () => {
-    delete process.env.GITHUB_TOKEN;
-    await new Promise<void>((resolve, reject) =>
-      server.close((err) => (err ? reject(err) : resolve()))
-    );
-    fs.rmSync(tempDir, { recursive: true, force: true });
-  });
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    if (server) {
+      await new Promise<void>((resolve, reject) =>
+        server.close((err) => (err ? reject(err) : resolve()))
+      );
+    }
+    await pgCtx?.cleanup();
+  }, 30000);
 
   it('blocks unauthorized users from all GitHub Manager endpoints', async () => {
     const r1 = await fetch(`${baseUrl}/api/admin/github/repos`);
@@ -213,17 +221,14 @@ describe('GitHub Repository Manager & Curated Showcase API', () => {
     expect(body.status.totalFetched).toBe(115);
     expect(body.repos.length).toBe(115);
 
-    // Must fetch exclusively from shivrajawat28 across pages 1 and 2
     expect(requestedUrls.length).toBe(2);
     expect(requestedUrls[0]).toContain('/users/shivrajawat28/repos');
     expect(requestedUrls[0]).toContain('page=1');
     expect(requestedUrls[1]).toContain('page=2');
 
-    // Token used server-side in header, never leaked in response JSON
     expect(capturedAuthHeader).toBe('Bearer ghp_test_server_only_secret_token');
     expect(JSON.stringify(body)).not.toContain('ghp_test_server_only_secret_token');
 
-    // All new repos start unselected by default
     expect(body.repos.every((r: { isSelected: boolean }) => r.isSelected === false)).toBe(true);
   });
 
@@ -279,7 +284,7 @@ describe('GitHub Repository Manager & Curated Showcase API', () => {
           {
             githubRepoId: 8,
             isSelected: true,
-            isVisible: false, // Hidden from public view while keeping selection & order
+            isVisible: false,
             isFeatured: false,
             displayOrder: 2,
           },
@@ -288,7 +293,6 @@ describe('GitHub Repository Manager & Curated Showcase API', () => {
     });
     expect(saveRes.status).toBe(200);
 
-    // Reload admin list and confirm selections + order retained
     const adminReload = await (
       await fetch(`${baseUrl}/api/admin/github/repos`, {
         headers: { Cookie: cookieHeader },
@@ -300,12 +304,10 @@ describe('GitHub Repository Manager & Curated Showcase API', () => {
     expect(selectedAdmin.map((r: { githubRepoId: number }) => r.githubRepoId)).toEqual([
       12, 5, 8,
     ]);
-    // Server derived real GitHub URL, ignoring forged client URL
     expect(selectedAdmin[0].repositoryUrl).toBe(
       'https://github.com/shivrajawat28/ai-repo-012'
     );
 
-    // Public endpoint returns ONLY selected + visible repos in exact displayOrder
     const pubRes = await fetch(`${baseUrl}/api/github/repos`);
     expect(pubRes.status).toBe(200);
     const pubBody = await pubRes.json();
@@ -314,7 +316,6 @@ describe('GitHub Repository Manager & Curated Showcase API', () => {
     expect(pubBody.repos[0].isFeatured).toBe(true);
     expect(pubBody.repos[0].html_url).toBe('https://github.com/shivrajawat28/ai-repo-012');
 
-    // Reorder selected repositories via dedicated ordering endpoint
     const orderRes = await fetch(`${baseUrl}/api/admin/github/order`, {
       method: 'PUT',
       headers: {
@@ -363,7 +364,6 @@ describe('GitHub Repository Manager & Curated Showcase API', () => {
     expect(newRepo.repositoryName).toBe('brand-new-agentic-engine');
     expect(newRepo.isSelected).toBe(false);
 
-    // Saved selections remain intact
     const selectedIds = body.repos
       .filter((r: { isSelected: boolean }) => r.isSelected)
       .map((r: { githubRepoId: number }) => r.githubRepoId);
@@ -385,11 +385,9 @@ describe('GitHub Repository Manager & Curated Showcase API', () => {
     expect(limitedBody.status.rateLimited).toBe(true);
     expect(limitedBody.repos.filter((r: { isSelected: boolean }) => r.isSelected).length).toBe(3);
 
-    // Public showcase still works from SQLite during GitHub outage
     const pubDuringOutage = await (await fetch(`${baseUrl}/api/github/repos`)).json();
     expect(pubDuringOutage.repos.map((r: { id: number }) => r.id)).toEqual([5, 12, 8]);
 
-    // Now simulate repo 8 deleted/made private on GitHub when GitHub recovers
     simulateRateLimit = false;
     mockRepos = mockRepos.filter((r) => r.id !== 8);
     await fetch(`${baseUrl}/api/admin/github/refresh`, {
@@ -403,7 +401,6 @@ describe('GitHub Repository Manager & Curated Showcase API', () => {
     const pubAfterDeletion = await (await fetch(`${baseUrl}/api/github/repos`)).json();
     expect(pubAfterDeletion.repos.map((r: { id: number }) => r.id)).toEqual([5, 12]);
 
-    // Deselecting remaining repos yields empty public array
     await fetch(`${baseUrl}/api/admin/github/selections`, {
       method: 'PUT',
       headers: {
@@ -418,7 +415,6 @@ describe('GitHub Repository Manager & Curated Showcase API', () => {
   });
 
   it('rejects invalid or missing CSRF token, cross-origin requests, invalid sessions, and malformed payloads with structured error codes', async () => {
-    // 1. Missing CSRF token -> 403 CSRF_INVALID
     const missingCsrfRes = await fetch(`${baseUrl}/api/admin/github/selections`, {
       method: 'PUT',
       headers: {
@@ -431,7 +427,6 @@ describe('GitHub Repository Manager & Curated Showcase API', () => {
     const missingCsrfBody = await missingCsrfRes.json();
     expect(missingCsrfBody.code).toBe('CSRF_INVALID');
 
-    // 2. Wrong CSRF token -> 403 CSRF_INVALID
     const wrongCsrfRes = await fetch(`${baseUrl}/api/admin/github/selections`, {
       method: 'PUT',
       headers: {
@@ -444,7 +439,6 @@ describe('GitHub Repository Manager & Curated Showcase API', () => {
     expect(wrongCsrfRes.status).toBe(403);
     expect((await wrongCsrfRes.json()).code).toBe('CSRF_INVALID');
 
-    // 3. Cross-origin Origin mismatch -> 403 ORIGIN_MISMATCH (even with valid cookie + CSRF)
     const sendRaw = (
       method: string,
       reqPath: string,
@@ -498,7 +492,6 @@ describe('GitHub Repository Manager & Curated Showcase API', () => {
     expect(evilOriginRes.status).toBe(403);
     expect(evilOriginRes.body.code).toBe('ORIGIN_MISMATCH');
 
-    // 4. Invalid session cookie -> 401 SESSION_EXPIRED
     const badCookieRes = await fetch(`${baseUrl}/api/admin/github/selections`, {
       method: 'PUT',
       headers: {
@@ -511,7 +504,6 @@ describe('GitHub Repository Manager & Curated Showcase API', () => {
     expect(badCookieRes.status).toBe(401);
     expect((await badCookieRes.json()).code).toBe('SESSION_EXPIRED');
 
-    // 5. Invalid schema payload -> 400 INVALID_REPO_SELECTION
     const badSchemaRes = await fetch(`${baseUrl}/api/admin/github/selections`, {
       method: 'PUT',
       headers: {
@@ -528,13 +520,11 @@ describe('GitHub Repository Manager & Curated Showcase API', () => {
   });
 
   it('saves 8 selections behind Cloud Run/nginx proxy headers without redundant GitHub API requests and survives GitHub 403 outages', async () => {
-    // Load repos first (which caches/syncs verified repo metadata in DB)
     const initialLoad = await fetch(`${baseUrl}/api/admin/github/repos`, {
       headers: { Cookie: cookieHeader },
     });
     expect(initialLoad.status).toBe(200);
 
-    // Even if GitHub API is returning HTTP 403 rate-limit now, saving already-fetched selections must succeed with 0 outbound GitHub API calls
     simulateRateLimit = true;
     requestedUrls.length = 0;
 
@@ -580,7 +570,7 @@ describe('GitHub Repository Manager & Curated Showcase API', () => {
     const selectionsPayload = eightIds.map((id, idx) => ({
       githubRepoId: id,
       isSelected: true,
-      isVisible: idx !== 6, // Hide #7 item (id 18) publicly to verify visibility persistence
+      isVisible: idx !== 6,
       isFeatured: idx < 2,
       displayOrder: idx,
       descriptionOverride: idx === 0 ? 'Top curated proxy-saved repo' : null,
@@ -600,10 +590,8 @@ describe('GitHub Repository Manager & Curated Showcase API', () => {
     );
 
     expect(proxySave.status).toBe(200);
-    // Must NOT re-call GitHub API when saving already-fetched repo selections
     expect(requestedUrls.length).toBe(0);
 
-    // Public showcase reflects 7 visible of the 8 selected in exact displayOrder
     const pubAfterSave = await (await fetch(`${baseUrl}/api/github/repos`)).json();
     expect(pubAfterSave.repos.map((r: { id: number }) => r.id)).toEqual([
       10, 2, 15, 7, 21, 3, 9,
@@ -612,7 +600,6 @@ describe('GitHub Repository Manager & Curated Showcase API', () => {
     expect(pubAfterSave.repos[0].isFeatured).toBe(true);
     expect(pubAfterSave.repos[2].isFeatured).toBe(false);
 
-    // Simulate page reload in admin UI and verify all 8 selections & order persist
     simulateRateLimit = false;
     const reloadAfterSave = await (
       await fetch(`${baseUrl}/api/admin/github/repos`, {
@@ -625,7 +612,6 @@ describe('GitHub Repository Manager & Curated Showcase API', () => {
         .map((r: { githubRepoId: number }) => r.githubRepoId)
     ).toEqual(eightIds);
 
-    // Non-rate-limit GitHub 403 reports distinct clear diagnostic while preserving all 8 saved selections
     simulateGitHub403Message = 'Resource not accessible by integration';
     const refreshNonRateLimit = await fetch(`${baseUrl}/api/admin/github/refresh`, {
       method: 'POST',
