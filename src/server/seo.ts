@@ -679,7 +679,10 @@ function buildInjectedHeadTags(params: {
     `<meta name="twitter:image:alt" content="${escapeHtml(meta.ogImageAlt)}" />`
   );
 
-  if (googleVerify) {
+  if (
+    googleVerify &&
+    googleVerify !== 'eBlNHL_gIwQt4N3rzq0Zv1VNWb0JzkvbFog6g7P7qu0'
+  ) {
     tags.push(
       `<meta name="google-site-verification" content="${escapeHtml(googleVerify)}" />`
     );

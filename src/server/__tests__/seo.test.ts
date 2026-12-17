@@ -133,6 +133,9 @@ describe('Technical SEO, AEO/GEO, Structured Data, Sitemap & Security', () => {
     expect(page.html).toContain(
       '<link rel="canonical" href="https://shivportfolio.ai.studio/" />'
     );
+    expect(page.html).toContain(
+      '<meta name="google-site-verification" content="eBlNHL_gIwQt4N3rzq0Zv1VNWb0JzkvbFog6g7P7qu0" />'
+    );
     expect(page.html).toContain('index, follow');
     expect(page.html).not.toContain('noindex');
     expect(page.html).toContain('<h1>Hi, I&#39;m Shiv Rajawat — Applied AI Engineer</h1>');
