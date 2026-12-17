@@ -9,7 +9,7 @@ import { createServer as createViteServer, type ViteDevServer } from 'vite';
 import { renderToStaticMarkup } from 'react-dom/server';
 import React from 'react';
 import { HeroSection } from '../../components/HeroSection.tsx';
-import { PERSONAL_INFO } from '../../data/personal.ts';
+import { DEFAULT_PROFILE } from '../../constants/portfolioDefaults.ts';
 
 describe('Vite WebSocket & HMR middlewareMode Integration', () => {
   let prevDisableHmr: string | undefined;
@@ -175,7 +175,7 @@ describe('HeroSection Responsive Navigation Markup', () => {
 
     // Mobile header bar (< md) shows branding on left and 44x44 hamburger button on right
     expect(html).toContain('flex md:hidden items-center justify-between');
-    expect(html).toContain(PERSONAL_INFO.name);
+    expect(html).toContain(DEFAULT_PROFILE.name);
     expect(html).toContain('aria-label="Open navigation menu"');
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('aria-controls="mobile-navigation-overlay"');

@@ -7,8 +7,26 @@ interface ResilientImageProps {
   className?: string;
   fallbackClassName?: string;
   loading?: 'lazy' | 'eager';
+  decoding?: 'sync' | 'async' | 'auto';
+  fetchPriority?: 'high' | 'low' | 'auto';
+  width?: number;
+  height?: number;
+  sizes?: string;
   draggable?: boolean;
   style?: CSSProperties;
+}
+
+function getBundledWebpVariant(cleanSrc: string): string | null {
+  if (cleanSrc === '/assets/aistudio/instapfp_8f4f4c4e.png') {
+    return '/assets/aistudio/instapfp_8f4f4c4e.webp';
+  }
+  if (
+    cleanSrc.startsWith('/src/assets/images/') &&
+    cleanSrc.toLowerCase().endsWith('.jpg')
+  ) {
+    return cleanSrc.replace(/\.jpg$/i, '.webp');
+  }
+  return null;
 }
 
 export function ResilientImage({
@@ -17,6 +35,11 @@ export function ResilientImage({
   className = '',
   fallbackClassName = '',
   loading,
+  decoding = 'async',
+  fetchPriority,
+  width,
+  height,
+  sizes,
   draggable = false,
   style,
 }: ResilientImageProps) {
@@ -43,11 +66,17 @@ export function ResilientImage({
     );
   }
 
-  return (
+  const webpVariant = getBundledWebpVariant(cleanSrc);
+  const imgElement = (
     <img
       src={cleanSrc}
       alt={alt}
       loading={loading}
+      decoding={decoding}
+      fetchPriority={fetchPriority}
+      width={width}
+      height={height}
+      sizes={sizes}
       draggable={draggable}
       style={style}
       referrerPolicy="no-referrer"
@@ -55,4 +84,23 @@ export function ResilientImage({
       className={className}
     />
   );
+
+  if (webpVariant) {
+    const webpSrcSet =
+      cleanSrc === '/assets/aistudio/instapfp_8f4f4c4e.png'
+        ? '/assets/aistudio/instapfp_8f4f4c4e-520.webp 520w, /assets/aistudio/instapfp_8f4f4c4e.webp 800w'
+        : webpVariant;
+    return (
+      <picture className="block w-full h-full">
+        <source
+          srcSet={webpSrcSet}
+          sizes={sizes || '(max-width: 640px) 420px, 800px'}
+          type="image/webp"
+        />
+        {imgElement}
+      </picture>
+    );
+  }
+
+  return imgElement;
 }

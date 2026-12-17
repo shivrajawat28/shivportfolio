@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowUpRight, Check, Copy, Mail, Send, X } from 'lucide-react';
-import { PERSONAL_INFO } from '../data/personal';
+import { DEFAULT_PROFILE } from '../constants/portfolioDefaults';
 import type { AboutContentDTO } from '../types/portfolio';
 
 interface ContactModalProps {
@@ -30,10 +30,10 @@ export function ContactModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [receiptId, setReceiptId] = useState<string | null>(null);
 
-  const contactEmail = about?.email || PERSONAL_INFO.email;
-  const githubUrl = about?.githubUrl || PERSONAL_INFO.githubUrl;
-  const displayName = about?.name || PERSONAL_INFO.name;
-  const location = about?.location || PERSONAL_INFO.location;
+  const contactEmail = about?.email || DEFAULT_PROFILE.email;
+  const githubUrl = about?.githubUrl || DEFAULT_PROFILE.githubUrl;
+  const displayName = about?.name || DEFAULT_PROFILE.name;
+  const location = about?.location || DEFAULT_PROFILE.location;
 
   useEffect(() => {
     if (defaultSubject && isOpen) {

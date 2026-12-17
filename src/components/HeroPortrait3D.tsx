@@ -89,6 +89,11 @@ export function HeroPortrait3D({ src, alt }: HeroPortrait3DProps) {
           src={src}
           alt={alt}
           loading="eager"
+          decoding="sync"
+          fetchPriority="high"
+          width={1024}
+          height={1536}
+          sizes="(max-width: 640px) 280px, (max-width: 768px) 360px, (max-width: 1024px) 440px, 520px"
           className="w-full h-full object-cover object-top block select-none scale-[1.03]"
           style={{
             filter: 'contrast(1.06) brightness(0.96) saturate(0.92)',

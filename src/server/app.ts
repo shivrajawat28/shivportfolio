@@ -48,6 +48,13 @@ import {
   updateGitHubRepositoryOrder,
 } from './github.ts';
 import { buildAdminCmsExportArchive } from './exportArchive.ts';
+import {
+  buildLlmsTxt,
+  buildRobotsTxt,
+  buildSitemapXml,
+  getCanonicalSiteOrigin,
+  loadPublicSeoData,
+} from './seo.ts';
 
 export interface CreateApiAppOptions {
   db?: AppDatabase;
@@ -122,6 +129,47 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   const authGuard = requireAdminAuth(db);
 
   // -----------------------------
+  // CRAWLER, SITEMAP & AI DISCOVERY ENDPOINTS
+  // -----------------------------
+
+  app.get('/robots.txt', (_req: Request, res: Response) => {
+    const origin = getCanonicalSiteOrigin();
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(buildRobotsTxt(origin));
+  });
+
+  app.get(
+    '/sitemap.xml',
+    asyncHandler(async (_req: Request, res: Response) => {
+      const origin = getCanonicalSiteOrigin();
+      const data = await loadPublicSeoData(db);
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=1800');
+      res.send(buildSitemapXml(origin, data));
+    })
+  );
+
+  app.get(
+    '/llms.txt',
+    asyncHandler(async (_req: Request, res: Response) => {
+      const origin = getCanonicalSiteOrigin();
+      const data = await loadPublicSeoData(db);
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=1800');
+      res.send(buildLlmsTxt(origin, data));
+    })
+  );
+
+  // Prevent search indexing of internal JSON APIs while allowing public image assets
+  app.use('/api', (req, res, next) => {
+    if (!req.path.startsWith('/assets/public/')) {
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    }
+    next();
+  });
+
+  // -----------------------------
   // PUBLIC HEALTH & PORTFOLIO API
   // -----------------------------
 
@@ -131,6 +179,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   app.use('/api/admin', (_req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
     next();
   });
 

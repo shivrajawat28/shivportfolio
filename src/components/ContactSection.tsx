@@ -1,14 +1,15 @@
 import { useState, type FormEvent } from 'react';
 import { ArrowUpRight, Check, Copy, Mail, Send } from 'lucide-react';
 import { FadeIn } from './FadeIn';
-import { PERSONAL_INFO } from '../data/personal';
+import { DEFAULT_PROFILE } from '../constants/portfolioDefaults';
 import type { AboutContentDTO } from '../types/portfolio';
 
 interface ContactSectionProps {
   about: AboutContentDTO | null;
+  onNavigatePath?: (path: string) => void;
 }
 
-export function ContactSection({ about }: ContactSectionProps) {
+export function ContactSection({ about, onNavigatePath }: ContactSectionProps) {
   const [copied, setCopied] = useState(false);
 
   const [fullName, setFullName] = useState('');
@@ -26,14 +27,14 @@ export function ContactSection({ about }: ContactSectionProps) {
     createdAt: number;
   } | null>(null);
 
-  const displayName = about?.name || PERSONAL_INFO.name;
-  const title = about?.professionalTitle || PERSONAL_INFO.title;
-  const education = about?.education || PERSONAL_INFO.education;
-  const college = about?.college || PERSONAL_INFO.college;
-  const contactEmail = about?.email || PERSONAL_INFO.email;
-  const githubUrl = about?.githubUrl || PERSONAL_INFO.githubUrl;
-  const githubUsername = about?.githubUsername || PERSONAL_INFO.githubUsername;
-  const linkedinUrl = about?.linkedinUrl || PERSONAL_INFO.linkedinUrl;
+  const displayName = about?.name || DEFAULT_PROFILE.name;
+  const title = about?.professionalTitle || DEFAULT_PROFILE.title;
+  const education = about?.education || DEFAULT_PROFILE.education;
+  const college = about?.college || DEFAULT_PROFILE.college;
+  const contactEmail = about?.email || DEFAULT_PROFILE.email;
+  const githubUrl = about?.githubUrl || DEFAULT_PROFILE.githubUrl;
+  const githubUsername = about?.githubUsername || DEFAULT_PROFILE.githubUsername;
+  const linkedinUrl = about?.linkedinUrl || DEFAULT_PROFILE.linkedinUrl;
 
   const handleCopyEmail = async () => {
     try {
@@ -368,8 +369,29 @@ export function ContactSection({ about }: ContactSectionProps) {
         </div>
 
         <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs uppercase tracking-widest text-[#D7E2EA]/40 font-light">
-          <span>{displayName} — AI Engineer</span>
+          <span>{displayName} — Applied AI Engineer</span>
           <div className="flex items-center gap-4">
+            <a
+              href="/projects"
+              onClick={(e) => {
+                if (
+                  !onNavigatePath ||
+                  e.metaKey ||
+                  e.ctrlKey ||
+                  e.shiftKey ||
+                  e.altKey ||
+                  e.button !== 0
+                ) {
+                  return;
+                }
+                e.preventDefault();
+                onNavigatePath('/projects');
+              }}
+              className="hover:text-[#D7E2EA]/80 transition-colors"
+            >
+              Projects
+            </a>
+            <span aria-hidden="true">·</span>
             <a
               href={githubUrl}
               target="_blank"

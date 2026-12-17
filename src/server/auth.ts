@@ -20,8 +20,19 @@ export interface AuthenticatedAdminRequest extends Request {
   };
 }
 
+let processFallbackSessionSecret: string | null = null;
+
+function getSessionSecret(): string {
+  const configured = process.env.SESSION_SECRET?.trim();
+  if (configured) return configured;
+  if (!processFallbackSessionSecret) {
+    processFallbackSessionSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return processFallbackSessionSecret;
+}
+
 export function hashToken(rawToken: string): string {
-  const secret = process.env.SESSION_SECRET || '';
+  const secret = getSessionSecret();
   return crypto
     .createHash('sha256')
     .update(`${secret}:${rawToken}`)

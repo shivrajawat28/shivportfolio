@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowUpRight, GitBranch } from 'lucide-react';
 import { FadeIn } from './FadeIn';
 import { LiveProjectButton } from './LiveProjectButton';
-import { PERSONAL_INFO } from '../data/personal';
+import { DEFAULT_PROFILE } from '../constants/portfolioDefaults';
 import type { AboutContentDTO, PublicGitHubRepoDTO } from '../types/portfolio';
 
 interface GitHubSectionProps {
@@ -15,8 +15,8 @@ export function GitHubSection({ about, refreshKey = 0 }: GitHubSectionProps) {
   const [loading, setLoading] = useState(true);
   const [fetchFailed, setFetchFailed] = useState(false);
 
-  const profileUrl = about?.githubUrl || PERSONAL_INFO.githubUrl;
-  const username = about?.githubUsername || PERSONAL_INFO.githubUsername;
+  const profileUrl = about?.githubUrl || DEFAULT_PROFILE.githubUrl;
+  const username = about?.githubUsername || DEFAULT_PROFILE.githubUsername;
 
   useEffect(() => {
     const controller = new AbortController();

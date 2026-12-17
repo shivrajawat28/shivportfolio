@@ -1,7 +1,7 @@
 import { FadeIn } from './FadeIn';
 import { AnimatedText } from './AnimatedText';
 import { ContactButton } from './ContactButton';
-import { PERSONAL_INFO } from '../data/personal';
+import { DEFAULT_PROFILE } from '../constants/portfolioDefaults';
 import type { AboutContentDTO } from '../types/portfolio';
 
 interface AboutSectionProps {
@@ -10,12 +10,12 @@ interface AboutSectionProps {
 }
 
 export function AboutSection({ about, onNavigateContact }: AboutSectionProps) {
-  const heading = about?.aboutHeading || PERSONAL_INFO.aboutHeading;
-  const rawShortBio = about?.shortBio || PERSONAL_INFO.aboutPrimary;
+  const heading = about?.aboutHeading || DEFAULT_PROFILE.aboutHeading;
+  const rawShortBio = about?.shortBio || DEFAULT_PROFILE.aboutPrimary;
   const normalizedShortBio = rawShortBio.replace(/\s*\n+\s*/g, ' ').trim();
-  const philosophy = about?.personalPhilosophy || PERSONAL_INFO.aboutPunchline;
+  const philosophy = about?.personalPhilosophy || DEFAULT_PROFILE.aboutPunchline;
   const secondary =
-    about?.secondaryDescription || PERSONAL_INFO.aboutSecondary;
+    about?.secondaryDescription || DEFAULT_PROFILE.aboutSecondary;
 
   return (
     <section

@@ -5,7 +5,7 @@ import { FadeIn } from './FadeIn';
 import { Magnet } from './Magnet';
 import { ContactButton } from './ContactButton';
 import { HeroPortrait3D } from './HeroPortrait3D';
-import { PERSONAL_INFO } from '../data/personal';
+import { DEFAULT_PROFILE } from '../constants/portfolioDefaults';
 import type { AboutContentDTO } from '../types/portfolio';
 
 interface HeroSectionProps {
@@ -66,10 +66,10 @@ export function HeroSection({
   onNavigateSection,
   onOpenResume,
 }: HeroSectionProps) {
-  const displayName = about?.name || PERSONAL_INFO.name;
-  const firstWord = displayName.split(' ')[0] || PERSONAL_INFO.shortName;
-  const heroTagline = about?.heroTagline || PERSONAL_INFO.heroTagline;
-  const portraitUrl = about?.portraitUrl || PERSONAL_INFO.portraitUrl;
+  const displayName = about?.name || DEFAULT_PROFILE.name;
+  const firstWord = displayName.split(' ')[0] || DEFAULT_PROFILE.shortName;
+  const heroTagline = about?.heroTagline || DEFAULT_PROFILE.heroTagline;
+  const portraitUrl = about?.portraitUrl || DEFAULT_PROFILE.portraitUrl;
 
   const prefersReducedMotion = Boolean(useReducedMotion());
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -355,7 +355,7 @@ export function HeroSection({
           >
             <HeroPortrait3D
               src={portraitUrl}
-              alt={`${displayName} — AI Engineer`}
+              alt={`${displayName} — Applied AI Engineer & AI/ML Developer`}
             />
           </Magnet>
         </FadeIn>

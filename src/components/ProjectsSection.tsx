@@ -27,6 +27,7 @@ interface ProjectCardProps {
   totalCards: number;
   progress: MotionValue<number>;
   onSelectProject: (project: PublicProjectDTO, initialImageIndex?: number) => void;
+  onNavigatePath?: (path: string) => void;
 }
 
 function ProjectCard({
@@ -35,6 +36,7 @@ function ProjectCard({
   totalCards,
   progress,
   onSelectProject,
+  onNavigatePath,
 }: ProjectCardProps) {
   const prefersReducedMotion = useReducedMotion();
   const targetScale = 1 - (totalCards - 1 - index) * 0.03;
@@ -85,7 +87,26 @@ function ProjectCard({
                 className="font-medium uppercase text-[#D7E2EA] leading-tight"
                 style={{ fontSize: 'clamp(1.1rem, 2.2vw, 2rem)' }}
               >
-                {project.title}
+                <a
+                  href={`/projects/${encodeURIComponent(project.slug)}`}
+                  onClick={(e) => {
+                    if (
+                      !onNavigatePath ||
+                      e.metaKey ||
+                      e.ctrlKey ||
+                      e.shiftKey ||
+                      e.altKey ||
+                      e.button !== 0
+                    ) {
+                      return;
+                    }
+                    e.preventDefault();
+                    onNavigatePath(`/projects/${encodeURIComponent(project.slug)}`);
+                  }}
+                  className="hover:opacity-80 transition-opacity"
+                >
+                  {project.title}
+                </a>
               </h3>
 
               {project.fullName && (
@@ -116,6 +137,26 @@ function ProjectCard({
             {project.githubUrl && (
               <LiveProjectButton href={project.githubUrl} label="GitHub" />
             )}
+            <a
+              href={`/projects/${encodeURIComponent(project.slug)}`}
+              onClick={(e) => {
+                if (
+                  !onNavigatePath ||
+                  e.metaKey ||
+                  e.ctrlKey ||
+                  e.shiftKey ||
+                  e.altKey ||
+                  e.button !== 0
+                ) {
+                  return;
+                }
+                e.preventDefault();
+                onNavigatePath(`/projects/${encodeURIComponent(project.slug)}`);
+              }}
+              className="rounded-full border border-[#D7E2EA]/35 text-[#D7E2EA] font-medium uppercase tracking-widest px-5 py-2.5 text-xs hover:border-[#D7E2EA] hover:bg-[#D7E2EA]/10 transition-colors whitespace-nowrap"
+            >
+              Case Study
+            </a>
             <LiveProjectButton
               onClick={() => onSelectProject(project, 0)}
               label="View Details"
@@ -198,30 +239,66 @@ function matchesFilter(project: PublicProjectDTO, filter: FilterTab): boolean {
   return hay.includes(filter);
 }
 
+interface ProjectCardStackProps {
+  projects: PublicProjectDTO[];
+  activeCategory: FilterTab;
+  onSelectProject: (
+    project: PublicProjectDTO,
+    initialImageIndex?: number
+  ) => void;
+  onNavigatePath?: (path: string) => void;
+}
+
+function ProjectCardStack({
+  projects,
+  activeCategory,
+  onSelectProject,
+  onNavigatePath,
+}: ProjectCardStackProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const { scrollYProgress } = useScroll({
+    target: containerRef,
+    offset: ['start start', 'end end'],
+  });
+
+  return (
+    <div ref={containerRef} className="relative">
+      {projects.map((project, index) => (
+        <ProjectCard
+          key={`${activeCategory}-${project.id}`}
+          project={project}
+          index={index}
+          totalCards={projects.length}
+          progress={scrollYProgress}
+          onSelectProject={onSelectProject}
+          onNavigatePath={onNavigatePath}
+        />
+      ))}
+    </div>
+  );
+}
+
 interface ProjectsSectionProps {
   projects: PublicProjectDTO[];
   onSelectProject: (
     project: PublicProjectDTO,
     initialImageIndex?: number
   ) => void;
+  onNavigatePath?: (path: string) => void;
 }
 
 export function ProjectsSection({
   projects,
   onSelectProject,
+  onNavigatePath,
 }: ProjectsSectionProps) {
   const [activeCategory, setActiveCategory] = useState<FilterTab>('ALL');
-  const containerRef = useRef<HTMLDivElement>(null);
 
   const filteredProjects = useMemo(
     () => projects.filter((proj) => matchesFilter(proj, activeCategory)),
     [projects, activeCategory]
   );
-
-  const { scrollYProgress } = useScroll({
-    target: containerRef,
-    offset: ['start start', 'end end'],
-  });
 
   return (
     <section
@@ -276,19 +353,37 @@ export function ProjectsSection({
           </p>
         </div>
       ) : (
-        <div ref={containerRef} className="relative">
-          {filteredProjects.map((project, index) => (
-            <ProjectCard
-              key={`${activeCategory}-${project.id}`}
-              project={project}
-              index={index}
-              totalCards={filteredProjects.length}
-              progress={scrollYProgress}
-              onSelectProject={onSelectProject}
-            />
-          ))}
-        </div>
+        <ProjectCardStack
+          key={activeCategory}
+          projects={filteredProjects}
+          activeCategory={activeCategory}
+          onSelectProject={onSelectProject}
+          onNavigatePath={onNavigatePath}
+        />
       )}
+
+      <div className="mt-10 text-center">
+        <a
+          href="/projects"
+          onClick={(e) => {
+            if (
+              !onNavigatePath ||
+              e.metaKey ||
+              e.ctrlKey ||
+              e.shiftKey ||
+              e.altKey ||
+              e.button !== 0
+            ) {
+              return;
+            }
+            e.preventDefault();
+            onNavigatePath('/projects');
+          }}
+          className="inline-flex items-center gap-2 text-xs uppercase tracking-widest text-[#D7E2EA]/70 hover:text-[#D7E2EA] transition-colors border-b border-[#D7E2EA]/25 pb-1"
+        >
+          Browse Dedicated AI &amp; ML Case Studies
+        </a>
+      </div>
     </section>
   );
 }

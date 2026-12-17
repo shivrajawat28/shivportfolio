@@ -1,11 +1,57 @@
 import 'dotenv/config';
 import http from 'http';
-import express from 'express';
+import express, { type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { closeDatabase, db, ensureAdminFromEnv } from './src/db/index.ts';
 import { createApiApp } from './src/server/app.ts';
+import { renderSeoHtmlDocument } from './src/server/seo.ts';
 import { getActiveStorageDriver } from './src/server/storage.ts';
+
+function isAssetOrInternalPath(pathname: string): boolean {
+  if (
+    pathname.startsWith('/api/') ||
+    pathname.startsWith('/@') ||
+    pathname.startsWith('/src/') ||
+    pathname.startsWith('/node_modules/') ||
+    pathname.startsWith('/assets/')
+  ) {
+    return true;
+  }
+  const base = path.posix.basename(pathname);
+  return (
+    base === 'robots.txt' ||
+    base === 'sitemap.xml' ||
+    base === 'llms.txt' ||
+    /\.(?:js|mjs|ts|tsx|css|map|png|jpg|jpeg|webp|gif|svg|ico|woff2?|ttf|eot|json|webmanifest|xml|txt|pdf)$/i.test(
+      base
+    )
+  );
+}
+
+async function sendSeoResponse(params: {
+  res: Response;
+  templateHtml: string;
+  pathname: string;
+}) {
+  const rendered = await renderSeoHtmlDocument({
+    templateHtml: params.templateHtml,
+    pathname: params.pathname,
+    db,
+  });
+
+  if (rendered.redirectTo) {
+    params.res.redirect(rendered.status, rendered.redirectTo);
+    return;
+  }
+
+  if (rendered.xRobotsTag) {
+    params.res.setHeader('X-Robots-Tag', rendered.xRobotsTag);
+  }
+  params.res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  params.res.setHeader('Cache-Control', 'no-cache');
+  params.res.status(rendered.status).send(rendered.html);
+}
 
 async function startServer() {
   const storageDriver = getActiveStorageDriver();
@@ -29,6 +75,12 @@ async function startServer() {
   );
 
   const app = createApiApp({ db });
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+
   const httpServer = http.createServer(app);
   const port = Number(process.env.PORT || 3000);
 
@@ -40,22 +92,88 @@ async function startServer() {
         port,
         ws: { server: httpServer },
       },
-      appType: 'spa',
+      appType: 'custom',
     });
     app.use(vite.middlewares);
+
+    app.get('*', async (req: Request, res: Response, next) => {
+      if (isAssetOrInternalPath(req.path)) {
+        next();
+        return;
+      }
+      try {
+        const rawTemplate = fs.readFileSync(
+          path.resolve(process.cwd(), 'index.html'),
+          'utf-8'
+        );
+        const transformed = await vite.transformIndexHtml(
+          req.originalUrl,
+          rawTemplate
+        );
+        await sendSeoResponse({
+          res,
+          templateHtml: transformed,
+          pathname: req.path,
+        });
+      } catch (err) {
+        if (err instanceof Error) {
+          vite.ssrFixStacktrace(err);
+        }
+        next(err);
+      }
+    });
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir, { index: false }));
-    app.get('*', (req, res, next) => {
+    app.use(
+      express.static(distDir, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          const rel = path.relative(distDir, filePath).replace(/\\/g, '/');
+          if (
+            rel.startsWith('assets/') ||
+            rel.startsWith('src/assets/')
+          ) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (
+            /\.(?:ico|png|jpg|jpeg|webp|svg|webmanifest)$/i.test(rel)
+          ) {
+            res.setHeader('Cache-Control', 'public, max-age=86400');
+          }
+        },
+      })
+    );
+
+    const indexHtmlPath = path.join(distDir, 'index.html');
+    const cachedTemplate = fs.existsSync(indexHtmlPath)
+      ? fs.readFileSync(indexHtmlPath, 'utf-8')
+      : null;
+
+    app.get('*', async (req: Request, res: Response, next) => {
       if (req.path.startsWith('/api/')) {
         next();
         return;
       }
-      const indexHtmlPath = path.join(distDir, 'index.html');
-      if (fs.existsSync(indexHtmlPath)) {
-        res.sendFile(indexHtmlPath);
-      } else {
-        res.status(404).send('Production build missing. Run npm run build first.');
+      if (isAssetOrInternalPath(req.path)) {
+        res.status(404).type('text/plain').send('Asset not found.');
+        return;
+      }
+      const templateHtml =
+        cachedTemplate ||
+        (fs.existsSync(indexHtmlPath)
+          ? fs.readFileSync(indexHtmlPath, 'utf-8')
+          : null);
+      if (!templateHtml) {
+        res.status(503).send('Production build missing. Run npm run build first.');
+        return;
+      }
+      try {
+        await sendSeoResponse({
+          res,
+          templateHtml,
+          pathname: req.path,
+        });
+      } catch (err) {
+        next(err);
       }
     });
   }

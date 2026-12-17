@@ -1,5 +1,37 @@
 import { FadeIn } from './FadeIn';
-import { EXPERTISE_ITEMS } from '../data/skills';
+
+interface ExpertiseItem {
+  number: string;
+  name: string;
+  description: string;
+}
+
+const EXPERTISE_ITEMS: ExpertiseItem[] = [
+  {
+    number: '01',
+    name: 'Generative AI & LLM Systems',
+    description:
+      'Designing production LLM applications, RAG pipelines, structured reasoning workflows, and context-aware assistants.',
+  },
+  {
+    number: '02',
+    name: 'Agentic AI & Automation',
+    description:
+      'Building autonomous multi-step AI agents with tool use, memory, evaluation loops, and reliable orchestration.',
+  },
+  {
+    number: '03',
+    name: 'Machine Learning & Predictive Modeling',
+    description:
+      'Developing end-to-end ML models from feature engineering and experimentation to inference APIs and monitoring.',
+  },
+  {
+    number: '04',
+    name: 'Full-Stack AI Products',
+    description:
+      'Shipping responsive web interfaces, scalable backend APIs, and persistent data pipelines that turn AI ideas into real products.',
+  },
+];
 
 export function ServicesSection() {
   return (
