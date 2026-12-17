@@ -238,4 +238,45 @@ describe('Technical SEO, AEO/GEO, Structured Data, Sitemap & Security', () => {
     expect(apiRes.status).toBe(200);
     expect(apiRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
   });
+
+  it('presents FertoBot Voice Agent accurately as an agricultural AI assistant and 301-redirects the old slug', async () => {
+    const redirectPage = await renderSeoHtmlDocument({
+      templateHtml,
+      pathname: '/projects/ai-quant-trading-agent',
+      db,
+    });
+    expect(redirectPage.status).toBe(301);
+    expect(redirectPage.redirectTo).toBe('/projects/fertobot-voice-agent');
+
+    const fertobotPage = await renderSeoHtmlDocument({
+      templateHtml,
+      pathname: '/projects/fertobot-voice-agent',
+      db,
+    });
+    expect(fertobotPage.status).toBe(200);
+    expect(fertobotPage.html).toContain(
+      '<link rel="canonical" href="https://shivportfolio.ai.studio/projects/fertobot-voice-agent" />'
+    );
+    expect(fertobotPage.html).toContain('<h1>FERTOBOT VOICE AGENT</h1>');
+    expect(fertobotPage.html).toContain('Multilingual Indian voice and text agronomist');
+    expect(fertobotPage.html).toContain('https://github.com/shivrajawat28/fertobot-voice-agent');
+    expect(fertobotPage.html.toLowerCase()).not.toContain('quantitative financial');
+    expect(fertobotPage.html.toLowerCase()).not.toContain('quant trading');
+
+    const [sitemapRes, llmsRes] = await Promise.all([
+      fetch(`${baseUrl}/sitemap.xml`),
+      fetch(`${baseUrl}/llms.txt`),
+    ]);
+    const sitemapXml = await sitemapRes.text();
+    const llmsText = await llmsRes.text();
+
+    expect(sitemapXml).toContain(
+      '<loc>https://shivportfolio.ai.studio/projects/fertobot-voice-agent</loc>'
+    );
+    expect(sitemapXml).not.toContain('ai-quant-trading-agent');
+
+    expect(llmsText).toContain('FERTOBOT VOICE AGENT');
+    expect(llmsText).toContain('smart-fertigation');
+    expect(llmsText.toLowerCase()).not.toContain('quantitative trading');
+  });
 });

@@ -32,6 +32,10 @@ export interface PublicSeoData {
   latestUpdatedAt: number;
 }
 
+export const LEGACY_PROJECT_SLUG_REDIRECTS: Record<string, string> = {
+  'ai-quant-trading-agent': 'fertobot-voice-agent',
+};
+
 function parseJsonArray(raw: string): string[] {
   try {
     const parsed = JSON.parse(raw);
@@ -808,6 +812,15 @@ export async function renderSeoHtmlDocument(params: {
       meta = buildNotFoundSeo(origin, normalizedPath);
       xRobotsTag = 'noindex, follow';
     } else {
+      const legacyTargetSlug =
+        LEGACY_PROJECT_SLUG_REDIRECTS[slugParam.toLowerCase()];
+      if (legacyTargetSlug) {
+        return {
+          status: 301,
+          redirectTo: `/projects/${encodeURIComponent(legacyTargetSlug)}`,
+          html: '',
+        };
+      }
       const bySlug = data.projects.find((p) => p.slug === slugParam);
       if (bySlug) {
         routeKind = 'project_detail';

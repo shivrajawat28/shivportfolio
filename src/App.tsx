@@ -191,11 +191,23 @@ export default function App() {
     ? decodeURIComponent(pathname.slice('/projects/'.length))
     : null;
 
+  useEffect(() => {
+    if (projectSlugMatch?.toLowerCase() === 'ai-quant-trading-agent') {
+      const target = '/projects/fertobot-voice-agent';
+      window.history.replaceState({}, '', target);
+      setPathname(target);
+    }
+  }, [projectSlugMatch]);
+
   const activeDetailProject = useMemo(() => {
     if (!projectSlugMatch || projectSlugMatch.includes('/')) return null;
+    const normalizedSlug =
+      projectSlugMatch.toLowerCase() === 'ai-quant-trading-agent'
+        ? 'fertobot-voice-agent'
+        : projectSlugMatch;
     return (
-      projects.find((p) => p.slug === projectSlugMatch) ||
-      projects.find((p) => p.id === projectSlugMatch) ||
+      projects.find((p) => p.slug === normalizedSlug) ||
+      projects.find((p) => p.id === normalizedSlug) ||
       null
     );
   }, [projects, projectSlugMatch]);

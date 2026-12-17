@@ -102,29 +102,36 @@ const KNOWN_PROJECT_SEO: Record<string, ProjectSeoEnrichment> = {
       'Shiv Rajawat CURAGENNIE',
     ],
   },
-  'ai-quant-trading-agent': {
+  'fertobot-voice-agent': {
     problemSolved:
-      'Analyzing noisy financial time-series data and evaluating rule-based versus ML-driven strategy signals requires repeatable quantitative experimentation pipelines.',
+      'Smallholder and regional farmers often face language barriers and technical complexity when interpreting multi-zone IoT soil telemetry, localized rain forecasts, and hardware safety checks, risking delayed irrigation, misapplied fertilizer, and dry-run pump damage.',
     implementedSolution:
-      'An experimental Python research workflow for ingesting market time-series data, engineering quantitative features with Pandas and NumPy, and testing agentic decision flows in simulated environments.',
+      'FertoBot — AI Agronomist pairs multi-zone IoT soil monitoring (N, P, K, moisture, pH, temperature) and weather-aware irrigation guidance with a multilingual Indian voice-and-text agentic AI assistant fluent in Hindi, Hinglish, Marathi, Punjabi, and Indian English.',
     architectureOverview:
-      'Python quantitative analysis pipeline combining Pandas and NumPy data transformations with machine learning signal evaluation and simulated agent decision logic.',
+      'Async Python FastAPI service orchestrating stateful LangGraph workflows and Groq LLM inference with SQLAlchemy telemetry persistence, MQTT and HTTP webhook relay actuation, 2-step farmer confirmation safety, tank load-sensor auto-cutoff logic, and immutable audit logs.',
     keyFeatures: [
-      'Automated market time-series ingestion and cleaning pipeline',
-      'Quantitative feature construction using Pandas and NumPy',
-      'Simulated strategy evaluation comparing rule-based and ML-assisted signals',
-      'Modular experimental architecture for testing agentic trading decisions',
+      'Multi-zone IoT soil monitoring tracking Nitrogen (N), Phosphorus (P), Potassium (K), moisture %, pH, temperature, soil type, and camera-based animal intrusion alerts',
+      'Multilingual Indian voice and text agronomist supporting Hindi, Hinglish, Marathi, Punjabi, and Indian English with spoken audio responses',
+      'Weather-aware irrigation advisory combining live zone soil moisture with localized weather and rain-probability forecasts',
+      '2-step farmer-confirmed timed spray and pump actuation over MQTT (with HTTP webhook fallback) and immutable audit logging',
+      'Tank load-sensor auto-cutoff protection preventing dry-run pump operation when tank reserves drop below safe thresholds',
     ],
     realWorldApplications: [
-      'Quantitative financial time-series research and backtesting simulations',
-      'Experimental agentic decision-loop benchmarking',
-      'Applied data engineering for temporal numerical datasets',
+      'Voice-first multilingual agricultural advisory for Indian farmers in regional languages',
+      'Smart fertigation, weather-aware drip irrigation, and targeted spraying automation',
+      'Multi-zone IoT farm telemetry monitoring with hardware dry-run safety protection',
     ],
+    verifiedGithubFallbackUrl:
+      'https://github.com/shivrajawat28/fertobot-voice-agent',
     seoKeywords: [
-      'AI Quant Trading Agent Python',
-      'Quantitative Machine Learning Research',
-      'Pandas NumPy Financial Time Series',
-      'Agentic AI Decision Workflow',
+      'FertoBot Voice Agent',
+      'FertoBot AI Agronomist',
+      'Agricultural Voice AI Assistant',
+      'Agentic AI Agriculture India',
+      'Multilingual Indian Voice AI',
+      'IoT Smart Fertigation MQTT',
+      'FastAPI LangGraph Groq AI',
+      'Shiv Rajawat FertoBot',
     ],
   },
   'heart-disease-predictor': {
@@ -257,7 +264,7 @@ export function buildPortfolioFaqItems(params: {
   const projectNames =
     params.projects.length > 0
       ? params.projects.map((p) => p.title).join(', ')
-      : 'SAATHI, URESPHERE, CURAGENNIE, AI Quant Trading Agent, Heart Disease Predictor, and House Price Prediction';
+      : 'SAATHI, URESPHERE, CURAGENNIE, FERTOBOT VOICE AGENT, Heart Disease Predictor, and House Price Prediction';
 
   return [
     {
@@ -270,11 +277,11 @@ export function buildPortfolioFaqItems(params: {
     },
     {
       question: `What AI projects has ${name} built?`,
-      answer: `Published portfolio projects include ${projectNames}—spanning predictive stress monitoring (SAATHI), voice-first generative AI healthcare guidance (CURAGENNIE), full-stack campus software (URESPHERE), quantitative trading workflows, and clinical/regression ML models.`,
+      answer: `Published portfolio projects include ${projectNames}—spanning predictive stress monitoring (SAATHI), voice-first generative AI healthcare guidance (CURAGENNIE), multilingual IoT agricultural voice and fertigation assistance (FERTOBOT VOICE AGENT), full-stack campus software (URESPHERE), and clinical/regression ML models.`,
     },
     {
       question: `Does ${name} work with Agentic AI and RAG?`,
-      answer: `Yes. ${name} actively builds and explores Generative AI, LLM applications, Retrieval-Augmented Generation (RAG), LangChain, LangGraph, and multi-agent tool-calling systems—demonstrated in prototypes like CURAGENNIE and his ongoing Intelligent Systems engineering roadmap.`,
+      answer: `Yes. ${name} actively builds Generative AI, LLM applications, Retrieval-Augmented Generation (RAG), LangChain, LangGraph, and multi-agent tool-calling systems—demonstrated in prototypes like CURAGENNIE, FERTOBOT VOICE AGENT, and his Intelligent Systems engineering roadmap.`,
     },
     {
       question: `How can recruiters or clients contact ${name}?`,
