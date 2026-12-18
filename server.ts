@@ -3,7 +3,12 @@ import http from 'http';
 import express, { type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
-import { closeDatabase, db, ensureAdminFromEnv } from './src/db/index.ts';
+import {
+  closeDatabase,
+  db,
+  ensureAdminFromEnv,
+  ensureFertobotSlugMigration,
+} from './src/db/index.ts';
 import { createApiApp } from './src/server/app.ts';
 import { renderSeoHtmlDocument } from './src/server/seo.ts';
 import { getActiveStorageDriver } from './src/server/storage.ts';
@@ -68,6 +73,15 @@ async function startServer() {
         err instanceof Error ? err.message : 'Unknown error'
       );
     }
+  }
+
+  try {
+    await ensureFertobotSlugMigration(db);
+  } catch (err) {
+    console.warn(
+      '[startup] Deferred FertoBot slug migration:',
+      err instanceof Error ? err.message : 'Unknown error'
+    );
   }
 
   console.log(

@@ -1,5 +1,5 @@
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { count, eq } from 'drizzle-orm';
+import { count, eq, or } from 'drizzle-orm';
 import { Pool } from 'pg';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
@@ -118,6 +118,117 @@ export async function ensureAdminFromEnv(
   } catch (error) {
     throw sanitizeDbError(error, 'ensureAdminFromEnv');
   }
+}
+
+export const LEGACY_FERTOBOT_SLUG = 'ai-quant-trading-agent';
+export const CANONICAL_FERTOBOT_SLUG = 'fertobot-voice-agent';
+export const CANONICAL_FERTOBOT_GITHUB_URL =
+  'https://github.com/shivrajawat28/fertobot-voice-agent';
+
+const migratedFertobotDbs = new WeakSet<object>();
+const inFlightFertobotMigrations = new WeakMap<object, Promise<void>>();
+
+/**
+ * Idempotently migrates the legacy "ai-quant-trading-agent" slug/metadata
+ * to "fertobot-voice-agent" without overwriting custom Admin CMS descriptions,
+ * uploaded cover images, or live demo URLs already saved in production.
+ */
+export async function ensureFertobotSlugMigration(
+  database: AppDatabase = db
+): Promise<void> {
+  const key = database as object;
+  if (migratedFertobotDbs.has(key)) return;
+
+  const existingPromise = inFlightFertobotMigrations.get(key);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const run = (async () => {
+    const now = Date.now();
+    try {
+      const legacyOrTargetRows = await database
+        .select()
+        .from(schema.projects)
+        .where(
+          or(
+            eq(schema.projects.slug, LEGACY_FERTOBOT_SLUG),
+            eq(schema.projects.id, LEGACY_FERTOBOT_SLUG),
+            eq(schema.projects.slug, CANONICAL_FERTOBOT_SLUG)
+          )
+        );
+
+      const alreadyCanonical = legacyOrTargetRows.find(
+        (r) => r.slug === CANONICAL_FERTOBOT_SLUG
+      );
+      const legacyRow = legacyOrTargetRows.find(
+        (r) => r.slug === LEGACY_FERTOBOT_SLUG || r.id === LEGACY_FERTOBOT_SLUG
+      );
+
+      if (legacyRow && !alreadyCanonical) {
+        const hasLegacyQuantCopy =
+          /financial data analysis|market time-series/i.test(
+            `${legacyRow.shortDescription} ${legacyRow.fullDescription}`
+          );
+        const shouldUpdateTitle =
+          legacyRow.title === 'AI QUANT TRADING AGENT' ||
+          legacyRow.title === 'Voice Agent';
+        const hasStaleGithub =
+          !legacyRow.githubUrl ||
+          /voice-agent-demo|ai-quant-trading-agent/i.test(legacyRow.githubUrl);
+
+        await database
+          .update(schema.projects)
+          .set({
+            slug: CANONICAL_FERTOBOT_SLUG,
+            title: shouldUpdateTitle ? 'FERTOBOT VOICE AGENT' : legacyRow.title,
+            fullName:
+              legacyRow.fullName ||
+              'FertoBot — Multilingual Voice & Text IoT AI Agronomist',
+            category: 'Agentic AI',
+            categoryLabel: 'VOICE AI / AGENTIC AI',
+            shortDescription: hasLegacyQuantCopy
+              ? 'An intelligent IoT soil-monitoring, smart-fertigation, and multilingual Indian voice-and-text AI agronomist platform.'
+              : legacyRow.shortDescription,
+            fullDescription: hasLegacyQuantCopy
+              ? 'FertoBot — AI Agronomist is a multilingual agricultural voice and agentic AI assistant enabling farmers to monitor multi-zone soil N-P-K, moisture, pH, and temperature, receive weather-aware irrigation guidance, and confirm MQTT/HTTP timed spray and fertigation controls in Hindi, Hinglish, Marathi, Punjabi, and Indian English.'
+              : legacyRow.fullDescription,
+            githubUrl: hasStaleGithub
+              ? CANONICAL_FERTOBOT_GITHUB_URL
+              : legacyRow.githubUrl,
+            updatedAt: now,
+          })
+          .where(eq(schema.projects.id, legacyRow.id));
+      }
+
+      const staleRepoRows = await database
+        .select()
+        .from(schema.githubRepositorySelections)
+        .where(eq(schema.githubRepositorySelections.repositoryName, 'voice-agent-demo'));
+
+      for (const repo of staleRepoRows) {
+        await database
+          .update(schema.githubRepositorySelections)
+          .set({
+            repositoryName: 'fertobot-voice-agent',
+            fullName: 'shivrajawat28/fertobot-voice-agent',
+            repositoryUrl: CANONICAL_FERTOBOT_GITHUB_URL,
+            defaultDescription:
+              repo.defaultDescription ||
+              'FertoBot — Intelligent IoT soil-monitoring, smart-fertigation, and multilingual Indian voice-and-text AI agronomist platform.',
+            updatedAt: now,
+          })
+          .where(eq(schema.githubRepositorySelections.id, repo.id));
+      }
+
+      migratedFertobotDbs.add(key);
+    } finally {
+      inFlightFertobotMigrations.delete(key);
+    }
+  })();
+
+  inFlightFertobotMigrations.set(key, run);
+  return run;
 }
 
 /**

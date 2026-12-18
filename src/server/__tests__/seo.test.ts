@@ -281,5 +281,62 @@ describe('Technical SEO, AEO/GEO, Structured Data, Sitemap & Security', () => {
     expect(llmsText).toContain('FERTOBOT VOICE AGENT');
     expect(llmsText).toContain('smart-fertigation');
     expect(llmsText.toLowerCase()).not.toContain('quantitative trading');
+
+    // Regression: even if prefetchedData still carries the legacy production slug before DB migration completes,
+    // /projects/fertobot-voice-agent resolves HTTP 200 with canonical URL instead of 404.
+    const unmigratedSample = await renderSeoHtmlDocument({
+      templateHtml,
+      pathname: '/projects/fertobot-voice-agent',
+      db,
+      prefetchedData: {
+        about: {
+          id: 'primary',
+          name: 'Shiv Rajawat',
+          professionalTitle: 'AI Engineer / Applied AI Engineer',
+          secondaryPositioning: 'AI/ML Developer',
+          education: 'B.Tech CSE (AI & ML)',
+          college: 'ITS Engineering College',
+          location: 'Greater Noida, India',
+          email: 'itsshiv801@gmail.com',
+          githubUrl: 'https://github.com/shivrajawat28',
+          githubUsername: 'shivrajawat28',
+          linkedinUrl: 'https://www.linkedin.com/in/shiv-rajawat-aiml/',
+          heroTagline: 'Applied AI Engineer',
+          aboutHeading: 'About me',
+          shortBio: 'Applied AI Engineer',
+          personalPhilosophy: 'Build',
+          secondaryDescription: 'Exploring AI',
+          portraitUrl: '/assets/aistudio/instapfp_8f4f4c4e.png',
+          updatedAt: Date.now(),
+        },
+        projects: [
+          {
+            id: 'ai-quant-trading-agent',
+            slug: 'ai-quant-trading-agent',
+            title: 'Voice Agent',
+            fullName: null,
+            shortDescription: 'FertoBot AI Agronomist agricultural voice assistant.',
+            fullDescription: 'FertoBot AI Agronomist agricultural voice engine.',
+            category: 'Agentic AI',
+            categoryLabel: 'AGENTIC AI',
+            technologies: ['Python', 'Agentic AI', 'LLM'],
+            coverImageUrl: '/src/assets/images/ai_compute_matrix_1794840813357.jpg',
+            githubUrl: 'https://github.com/shivrajawat28/fertobot-voice-agent',
+            liveUrl: 'https://fertobot-staging.onrender.com/',
+            statusLabel: 'Voice & Agentic AI System',
+            featured: true,
+            projectDate: '2026',
+            screenshots: [],
+          },
+        ],
+        roadmap: [],
+        curatedRepos: [],
+        latestUpdatedAt: Date.now(),
+      },
+    });
+    expect(unmigratedSample.status).toBe(200);
+    expect(unmigratedSample.html).toContain(
+      '<link rel="canonical" href="https://shivportfolio.ai.studio/projects/fertobot-voice-agent" />'
+    );
   });
 });

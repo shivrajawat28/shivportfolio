@@ -1,5 +1,11 @@
 import { asc, desc, eq } from 'drizzle-orm';
-import type { AppDatabase } from '../db/index.ts';
+import {
+  CANONICAL_FERTOBOT_GITHUB_URL,
+  CANONICAL_FERTOBOT_SLUG,
+  ensureFertobotSlugMigration,
+  LEGACY_FERTOBOT_SLUG,
+  type AppDatabase,
+} from '../db/index.ts';
 import * as schema from '../db/schema.ts';
 import { DEFAULT_ABOUT } from '../constants/portfolioDefaults.ts';
 import {
@@ -73,6 +79,7 @@ export function escapeJsonForHtmlScript(value: unknown): string {
 
 export async function loadPublicSeoData(db: AppDatabase): Promise<PublicSeoData> {
   try {
+    await ensureFertobotSlugMigration(db).catch(() => {});
     const [
       aboutRows,
       publishedProjects,
@@ -126,24 +133,44 @@ export async function loadPublicSeoData(db: AppDatabase): Promise<PublicSeoData>
       imagesByProject.set(img.projectId, list);
     }
 
-    const projects: PublicProjectDTO[] = publishedProjects.map((proj) => ({
-      id: proj.id,
-      slug: proj.slug,
-      title: proj.title,
-      fullName: proj.fullName,
-      shortDescription: proj.shortDescription,
-      fullDescription: proj.fullDescription,
-      category: proj.category,
-      categoryLabel: proj.categoryLabel,
-      technologies: parseJsonArray(proj.technologiesJson),
-      coverImageUrl: proj.coverImageUrl,
-      githubUrl: proj.githubUrl,
-      liveUrl: proj.liveUrl,
-      statusLabel: proj.statusLabel,
-      featured: proj.featured === 1,
-      projectDate: proj.projectDate,
-      screenshots: imagesByProject.get(proj.id) || [],
-    }));
+    const hasCanonicalFertobot = publishedProjects.some(
+      (p) => p.slug === CANONICAL_FERTOBOT_SLUG
+    );
+
+    const projects: PublicProjectDTO[] = publishedProjects.map((proj) => {
+      const isLegacyFertobot =
+        proj.slug === LEGACY_FERTOBOT_SLUG && !hasCanonicalFertobot;
+      const normalizedSlug = isLegacyFertobot
+        ? CANONICAL_FERTOBOT_SLUG
+        : proj.slug;
+      const normalizedGithubUrl =
+        normalizedSlug === CANONICAL_FERTOBOT_SLUG &&
+        (!proj.githubUrl || /voice-agent-demo/i.test(proj.githubUrl))
+          ? CANONICAL_FERTOBOT_GITHUB_URL
+          : proj.githubUrl;
+
+      return {
+        id: proj.id,
+        slug: normalizedSlug,
+        title:
+          isLegacyFertobot && proj.title === 'Voice Agent'
+            ? 'FERTOBOT VOICE AGENT'
+            : proj.title,
+        fullName: proj.fullName,
+        shortDescription: proj.shortDescription,
+        fullDescription: proj.fullDescription,
+        category: proj.category,
+        categoryLabel: proj.categoryLabel,
+        technologies: parseJsonArray(proj.technologiesJson),
+        coverImageUrl: proj.coverImageUrl,
+        githubUrl: normalizedGithubUrl,
+        liveUrl: proj.liveUrl,
+        statusLabel: proj.statusLabel,
+        featured: proj.featured === 1,
+        projectDate: proj.projectDate,
+        screenshots: imagesByProject.get(proj.id) || [],
+      };
+    });
 
     const milestonesByChapter = new Map<
       string,
@@ -824,7 +851,17 @@ export async function renderSeoHtmlDocument(params: {
           html: '',
         };
       }
-      const bySlug = data.projects.find((p) => p.slug === slugParam);
+      const rawMatch =
+        data.projects.find((p) => p.slug === slugParam) ||
+        data.projects.find(
+          (p) =>
+            LEGACY_PROJECT_SLUG_REDIRECTS[p.slug.toLowerCase()] ===
+            slugParam.toLowerCase()
+        );
+      const bySlug =
+        rawMatch && rawMatch.slug !== slugParam
+          ? { ...rawMatch, slug: slugParam }
+          : rawMatch;
       if (bySlug) {
         routeKind = 'project_detail';
         matchedProject = bySlug;
