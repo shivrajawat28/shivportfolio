@@ -36,6 +36,7 @@ export interface PublicSeoData {
   roadmap: PublicRoadmapChapterDTO[];
   curatedRepos: PublicGitHubRepoDTO[];
   latestUpdatedAt: number;
+  projectUpdatedAt?: Record<string, number>;
 }
 
 export const LEGACY_PROJECT_SLUG_REDIRECTS: Record<string, string> = {
@@ -207,6 +208,16 @@ export async function loadPublicSeoData(db: AppDatabase): Promise<PublicSeoData>
       milestones: milestonesByChapter.get(ch.id) || [],
     }));
 
+    const projectUpdatedAt: Record<string, number> = {};
+    for (let idx = 0; idx < publishedProjects.length; idx++) {
+      const rawProj = publishedProjects[idx];
+      const mappedProj = projects[idx];
+      const ts = rawProj.updatedAt || 0;
+      if (mappedProj?.slug && ts > 0) {
+        projectUpdatedAt[mappedProj.slug] = ts;
+      }
+    }
+
     const timestamps = [
       about.updatedAt || 0,
       ...publishedProjects.map((p) => p.updatedAt || 0),
@@ -219,6 +230,7 @@ export async function loadPublicSeoData(db: AppDatabase): Promise<PublicSeoData>
       roadmap,
       curatedRepos,
       latestUpdatedAt: timestamps.length > 0 ? Math.max(...timestamps) : Date.now(),
+      projectUpdatedAt,
     };
   } catch (err) {
     console.warn(
@@ -315,14 +327,39 @@ export function buildSitemapXml(origin: string, data: PublicSeoData): string {
     ].join('\n'),
   ];
 
+  const seenLocs = new Set<string>([`${origin}/`, `${origin}/projects`]);
+
   for (const project of data.projects) {
-    const loc = `${origin}/projects/${encodeURIComponent(project.slug)}`;
+    const rawSlug = (project.slug || '').trim();
+    if (!rawSlug) continue;
+    const canonicalSlug =
+      LEGACY_PROJECT_SLUG_REDIRECTS[rawSlug.toLowerCase()] || rawSlug;
+    // Never emit any legacy redirecting slug in sitemap.xml
+    if (
+      Object.prototype.hasOwnProperty.call(
+        LEGACY_PROJECT_SLUG_REDIRECTS,
+        canonicalSlug.toLowerCase()
+      )
+    ) {
+      continue;
+    }
+
+    const loc = `${origin}/projects/${encodeURIComponent(canonicalSlug)}`;
+    if (seenLocs.has(loc)) continue;
+    seenLocs.add(loc);
+
+    const projectTs =
+      data.projectUpdatedAt?.[canonicalSlug] ||
+      data.projectUpdatedAt?.[rawSlug] ||
+      data.latestUpdatedAt ||
+      Date.now();
+    const projectLastModIso = new Date(projectTs).toISOString().slice(0, 10);
     const cover = toAbsoluteAssetUrl(project.coverImageUrl, origin);
     urls.push(
       [
         '  <url>',
         `    <loc>${escapeHtml(loc)}</loc>`,
-        `    <lastmod>${lastModIso}</lastmod>`,
+        `    <lastmod>${projectLastModIso}</lastmod>`,
         '    <changefreq>monthly</changefreq>',
         '    <priority>0.85</priority>',
         '    <image:image>',
